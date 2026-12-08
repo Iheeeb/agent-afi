@@ -31,7 +31,12 @@ def init_db_cmd() -> None:
     init_db(engine)
     with make_session_factory(engine)() as s:
         load_fixtures(s)
-    console.print("Base initialisée avec les données FICTIVES.")
+        if get_settings().donnees_demo:
+            from core.fixtures import load_demo
+
+            load_demo(s)
+            console.print("Jeu de démonstration enrichi chargé (DONNEES_DEMO=true).")
+    console.print("Base initialisée.")
 
 
 @app.command()

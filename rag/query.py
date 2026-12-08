@@ -17,6 +17,15 @@ from core.config import Settings, get_settings
 from rag.text import WORD, is_arabic, normalize, tokens
 
 LEXIQUE = Path(__file__).with_name("lexique_tunisien.yaml")
+_STRUCTURED_IDENTIFIER = re.compile(
+    r"(?<!\w)(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|"
+    r"(?=[A-Za-z0-9][A-Za-z0-9._:/-]*\d)[A-Za-z0-9]+(?:[-_./:][A-Za-z0-9]+)+)(?!\w)",
+    re.I,
+)
+
+
+def strip_structured_identifiers(text: str) -> str:
+    return _STRUCTURED_IDENTIFIER.sub(" ", text)
 
 
 @lru_cache
@@ -33,12 +42,14 @@ class Query:
 
 def detect_language(text: str) -> str:
     lx = lexique()
-    words = set(WORD.findall(normalize(text)))
+    language_text = strip_structured_identifiers(text)
+    normalized = normalize(language_text)
+    words = set(WORD.findall(normalized))
     markers = {normalize(m) for m in lx["marqueurs_tunisiens"]}
-    has_digit_letters = bool(re.search(r"[a-z][379][a-z]|\b[379][a-z]", normalize(text)))
-    if words & markers or (not is_arabic(text) and has_digit_letters):
+    has_digit_letters = bool(re.search(r"[a-z][379][a-z]|\b[379][a-z]", normalized))
+    if words & markers or (not is_arabic(language_text) and has_digit_letters):
         return "tn"
-    return "ar" if is_arabic(text) else "fr"
+    return "ar" if is_arabic(language_text) else "fr"
 
 
 class LexiconRewriter:

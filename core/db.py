@@ -31,12 +31,16 @@ def vector_available(engine: Engine) -> bool:
 
 
 def init_db(engine: Engine) -> None:
-    """Crée les tables. Sans pgvector, la table des vecteurs est omise (recherche par mots-clés seule)."""
+    """Crée les tables de base puis applique les migrations additives versionnées."""
     import core.models  # noqa: F401  enregistre les tables
 
     has_vec = vector_available(engine)
-    tables = [t for t in Base.metadata.sorted_tables if t.name != "chunk_embeddings" or has_vec]
+    tables = [t for t in Base.metadata.sorted_tables
+              if t.name != "market_progress_records" and (t.name != "chunk_embeddings" or has_vec)]
     Base.metadata.create_all(engine, tables=tables)
+    from core.migrations import run_migrations
+
+    run_migrations(engine)
     if engine.dialect.name == "postgresql":
         _postgres_indexes(engine, has_vec)
 

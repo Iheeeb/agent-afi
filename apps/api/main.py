@@ -22,7 +22,7 @@ from core.context import Principal, UnknownUserError, load_principal
 from core.models import AuditLog, Chunk, Validation
 from core.schemas import MENTION_PROJET
 from security.auth import RateLimiter, Sessions, verify_password
-from security.guard import CallContext, ValidationDecisionError, approve_validation
+from security.guard import CallContext, ValidationDecisionError, approve_validation, visible_validations
 from tools.registry import build_registry
 
 STATIC = Path(__file__).parent / "static"
@@ -86,6 +86,13 @@ def get_session() -> Iterator[Session]:
             factory = make_session_factory(engine)
             with factory() as s:
                 load_fixtures(s)
+                if get_settings().donnees_demo:  # jeu de démonstration enrichi (.env), jamais dans les tests
+                    from core.fixtures import load_demo
+
+                    load_demo(s)
+                    from core.fixtures import seed_validations
+
+                    seed_validations(s, _registry)
                 if not s.scalar(select(func.count()).select_from(Chunk)):
                     ingest_corpus(s)
             _factory = factory
@@ -275,10 +282,23 @@ def decide(validation_id: str, inp: DecisionIn, session: Session = Depends(get_s
 
 @app.get("/api/validations")
 def pending(session: Session = Depends(get_session), p: Principal = Depends(current_user)) -> list[dict]:
-    rows = [v for v in session.scalars(select(Validation).where(Validation.statut == "en_attente"))
-            if v.demande_par == p.user_id or set(p.roles) & set(v.roles_validateurs)]  # pas d'aperçu hors de ses droits
-    return [{"validation_id": v.id, "outil": v.outil, "apercu": v.apercu, "demande_par": v.demande_par,
-             "peut_valider": v.demande_par != p.user_id and bool(set(p.roles) & set(v.roles_validateurs))} for v in rows]
+    rows = {v.id: v for v in visible_validations(session, p)}
+    for v in session.scalars(select(Validation).where(Validation.decide_par == p.user_id)):  # historique du valideur
+        rows.setdefault(v.id, v)
+    lies = lambda v: p.user_id in (v.demande_par, v.decide_par)  # noqa: E731 : demandeur ou valideur
+    return [{
+        "validation_id": v.id,
+        "outil": v.outil,
+        "apercu": v.apercu,
+        "demande_par": v.demande_par,
+        "peut_valider": v.statut == "en_attente" and v.demande_par != p.user_id
+        and bool(set(p.roles) & set(v.roles_validateurs)),
+        "statut": v.statut,
+        "created_at": v.created_at.isoformat() if v.created_at else None,
+        "decide_par": v.decide_par if lies(v) else None,
+        "decided_at": v.decided_at.isoformat() if lies(v) and v.decided_at else None,
+        "motif": v.motif if lies(v) else None,
+    } for v in sorted(rows.values(), key=lambda v: v.created_at, reverse=True)]
 
 
 # ---------------------------------------------------------------------- journal
@@ -294,6 +314,8 @@ def journal(limit: int = Query(50, ge=1, le=200), session: Session = Depends(get
 # ---------------------------------------------------------------------- fichiers (dépôt en discussion, téléchargement)
 from apps.api.fichiers import router as fichiers_router  # noqa: E402  (après current_user / get_session)
 from apps.api.routes_voix import router as voix_router  # noqa: E402
+from apps.api.tableaux import router as tableaux_router  # noqa: E402
 
 app.include_router(fichiers_router)
 app.include_router(voix_router)
+app.include_router(tableaux_router)

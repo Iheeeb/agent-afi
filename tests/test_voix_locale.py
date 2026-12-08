@@ -10,7 +10,7 @@ from apps.api import main
 from apps.api.routes_voix import reset_stt_cache
 from core.config import get_settings
 from core.models import AuditLog
-from tests.api_client import MOT_DE_PASSE_DEMO
+from tests.api_client import demo_password
 
 
 def _wav_bytes(seconds: float = 1.0, rate: int = 16000) -> bytes:
@@ -36,7 +36,7 @@ def raw(official_session, monkeypatch):
 
 
 def _login(client: TestClient, user_id: str = "agent_marches") -> None:
-    r = client.post("/api/login", json={"user_id": user_id, "mot_de_passe": MOT_DE_PASSE_DEMO})
+    r = client.post("/api/login", json={"user_id": user_id, "mot_de_passe": demo_password()})
     assert r.status_code == 200, r.text
 
 

@@ -69,7 +69,7 @@ export function Composer({ busy, onSend, onFile, maxSec, voixLocale, notify, inp
 
   const micDispo = voixLocale && !!navigator.mediaDevices?.getUserMedia;
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-3">
+    <div className="mx-auto w-full max-w-3xl px-3 pb-3">
       <div className={`rounded-2xl border bg-surface shadow-sm transition-colors focus-within:border-accent ${mic === "rec" ? "border-orange-brule" : "border-line-strong"}`}>
         {mic && (
           <div role="status" aria-live="polite" className="flex items-center gap-3 border-b border-line px-4 py-2 text-sm">
@@ -86,7 +86,7 @@ export function Composer({ busy, onSend, onFile, maxSec, voixLocale, notify, inp
           </div>
         )}
         <label htmlFor="saisie" className="sr-only">Votre question</label>
-        <textarea id="saisie" ref={inputRef} dir="auto" rows={1} value={text} placeholder="Posez votre question sur un marché…"
+        <textarea id="saisie" ref={inputRef} dir="auto" rows={1} value={text} placeholder="Posez votre question à Dali…"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
           className="block w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[15px] text-ink placeholder:text-muted focus:outline-none" />
@@ -107,7 +107,7 @@ export function Composer({ busy, onSend, onFile, maxSec, voixLocale, notify, inp
           </button>
         </div>
       </div>
-      <p className="mt-1.5 text-center text-xs text-muted">Réponses à vérifier : « Projet à valider ». Dictée transcrite sur ce poste.</p>
+      <p className="mt-1.5 text-center text-xs text-muted">Dali peut se tromper : les chiffres viennent du code et des textes cités, vérifiez la source.</p>
     </div>
   );
 }

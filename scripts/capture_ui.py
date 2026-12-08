@@ -16,7 +16,10 @@ import time
 import urllib.request
 from pathlib import Path
 
+from dotenv import load_dotenv
 from websockets.sync.client import connect
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 EDGE = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
 QUESTIONS = {
@@ -76,7 +79,7 @@ def main() -> None:
             page.cmd("Page.navigate", url=f"{url}?lang=fr")
             time.sleep(2)
             page.shot(out / f"connexion_{width}.png")
-            mdp = os.environ.get("AFI_DEMO_MDP", "AFI-demo-2026")  # comptes FICTIFS (docs/securite.md)
+            mdp = os.environ["AFI_DEMO_MDP"]  # comptes FICTIFS (docs/securite.md)
             page.js(f"fetch('/api/login', {{method: 'POST', headers: {{'Content-Type': 'application/json'}}, "
                     f"body: JSON.stringify({{user_id: 'agent_marches', mot_de_passe: {json.dumps(mdp)}}})}}).then(r => r.status)")
             for lang, questions in QUESTIONS.items():

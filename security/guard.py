@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from core.context import Principal
@@ -214,6 +214,21 @@ class ToolRegistry:
 # ---------------------------------------------------------------------- décision humaine
 class ValidationDecisionError(PermissionError):
     pass
+
+
+def visible_validations(session: Session, principal: Principal) -> list[Validation]:
+    """Validations visibles selon les mêmes règles que la file API."""
+    own = session.scalars(
+        select(Validation).where(Validation.demande_par == principal.user_id).order_by(Validation.created_at.desc())
+    ).all()
+    waiting = session.scalars(
+        select(Validation).where(Validation.statut == "en_attente").order_by(Validation.created_at.desc())
+    ).all()
+    rows = {validation.id: validation for validation in own}
+    for validation in waiting:
+        if set(principal.roles) & set(validation.roles_validateurs):
+            rows[validation.id] = validation
+    return sorted(rows.values(), key=lambda validation: validation.created_at, reverse=True)
 
 
 def approve_validation(

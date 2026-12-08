@@ -88,3 +88,11 @@ body { background: var(--bg); color: var(--ink); font-family: var(--font-sans); 
     radial-gradient(50% 40% at 10% 95%, rgba(0, 141, 54, .22), transparent 70%),
     linear-gradient(160deg, #0b2f4a 0%, #0c4163 100%);
 }
+
+/* Dali : anneau d'état autour de l'avatar (prêt, réfléchit, secours, hors ligne) */
+.dali-anneau { background: conic-gradient(from 210deg, #04B4E3, #0A6FA9, #008D36, #FFED00, #E94E1B, #04B4E3); }
+.dali-anneau-secours { background: conic-gradient(from 210deg, #CE651B, #E94E1B, #CE651B); }
+.dali-anneau-off { background: var(--line-strong); }
+.dali-anneau-actif { background: conic-gradient(from 0deg, #04B4E3, #0A6FA9, transparent 70%, #04B4E3); animation: dali-tour 1.1s linear infinite; }
+.dali-anneau-actif > img { animation: dali-tour 1.1s linear infinite reverse; }
+@keyframes dali-tour { to { transform: rotate(360deg); } }

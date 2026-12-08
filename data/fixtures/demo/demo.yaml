@@ -1,0 +1,216 @@
+# Jeu de démonstration enrichi (chargé seulement si DONNEES_DEMO=true dans .env ; jamais dans les tests).
+# Toutes les données sont inventées pour la démonstration : marchés, titulaires, montants, dates et relevés.
+# En base, fictif=false : le suivi (avancement / temps écoulé D07) est calculé comme pour un marché réel.
+
+marches:
+  - id: AFI-2026-101
+    objet: "Aménagement de la zone industrielle de Tejra (Médenine), tranche 1 : voirie et réseaux"
+    nature: travaux
+    secteur: autre
+    montant_estime_ttc: "2850000.000"
+    procedure: appel_offres_ouvert
+    phase: execution
+    direction: DIR-AMENAGEMENT-FICTIF
+    confidentialite: interne
+    date_limite_offres: "2025-12-10"
+    contrat:
+      titulaire: "Société Méditerranéenne de Travaux"
+      montant_marche_ttc: "2790000.000"
+      montant_marche_ht: "2344537.815"
+      date_ordre_service_commencement: "2026-03-02"
+      delai_execution: {valeur: 300, unite: jours_calendaires, source: "CCAP, art. 8", inclusion_jour_initial: false, report_jour_non_ouvrable: false}
+      penalites: {statut: FICTIF_valide_pour_tests, source: "CCAP, art. 15", formule: "assiette * taux_par_jour * jours_retard, plafonnée", assiette: montant_marche_ht, taux_par_jour: "0.001", unite_retard: jours_calendaires, plafond_pct: "5", plafond_base: montant_final_ht, valide_par: null}
+      garanties: {cautionnement_definitif_pct: "3", delai_garantie_mois: 12, retenue_garantie_pct: null}
+      suivi:
+        - {type: approbation, date: "2026-02-05", piece: "décision d'approbation n° 18"}
+        - {type: signature, date: "2026-02-12", piece: "marché signé"}
+        - {type: notification, date: "2026-02-16", piece: "accusé de réception de la notification"}
+        - {type: cautionnement_definitif, date: "2026-02-25", piece: "caution bancaire n° 2026-114"}
+
+  - id: AFI-2025-102
+    objet: "Électrification de la zone industrielle d'Om Laatham (Sidi Bouzid)"
+    nature: travaux
+    secteur: autre
+    montant_estime_ttc: "1240000.000"
+    procedure: appel_offres_ouvert
+    phase: execution
+    direction: DIR-AMENAGEMENT-FICTIF
+    confidentialite: interne
+    date_limite_offres: "2025-06-20"
+    contrat:
+      titulaire: "Électro-Sud Entreprise"
+      montant_marche_ttc: "1198000.000"
+      montant_marche_ht: "1006722.689"
+      date_ordre_service_commencement: "2025-09-15"
+      delai_execution: {valeur: 240, unite: jours_calendaires, source: "CCAP, art. 7", inclusion_jour_initial: false, report_jour_non_ouvrable: false}
+      penalites: {statut: FICTIF_valide_pour_tests, source: "CCAP, art. 14", formule: "assiette * taux_par_jour * jours_retard, plafonnée", assiette: montant_marche_ht, taux_par_jour: "0.001", unite_retard: jours_calendaires, plafond_pct: "5", plafond_base: montant_final_ht, valide_par: null}
+      garanties: {cautionnement_definitif_pct: "3", delai_garantie_mois: 12, retenue_garantie_pct: null}
+
+  - id: AFI-2026-103
+    objet: "Réseau d'eau potable de la zone industrielle de Gabès III"
+    nature: travaux
+    secteur: autre
+    montant_estime_ttc: "960000.000"
+    procedure: simplifiee
+    phase: execution
+    direction: DIR-AMENAGEMENT-FICTIF
+    confidentialite: interne
+    date_limite_offres: "2026-03-30"
+    contrat:
+      titulaire: "Hydro Travaux du Sud"
+      montant_marche_ttc: "935000.000"
+      montant_marche_ht: "785714.286"
+      date_ordre_service_commencement: "2026-06-01"
+      delai_execution: {valeur: 270, unite: jours_calendaires, source: "CCAP, art. 8", inclusion_jour_initial: false, report_jour_non_ouvrable: false}
+      penalites: {statut: FICTIF_valide_pour_tests, source: "CCAP, art. 15", formule: "assiette * taux_par_jour * jours_retard, plafonnée", assiette: montant_marche_ht, taux_par_jour: "0.001", unite_retard: jours_calendaires, plafond_pct: "5", plafond_base: montant_final_ht, valide_par: null}
+
+  - id: AFI-2026-104
+    objet: "Clôture et poste de gardiennage de la zone industrielle de Sejnane (Bizerte)"
+    nature: travaux
+    secteur: autre
+    montant_estime_ttc: "410000.000"
+    procedure: simplifiee
+    phase: execution
+    direction: DIR-AMENAGEMENT-FICTIF
+    confidentialite: interne
+    date_limite_offres: "2026-06-15"
+    contrat:
+      titulaire: "Bâtir Nord"
+      montant_marche_ttc: "398500.000"
+      montant_marche_ht: "334873.950"
+      date_ordre_service_commencement: "2026-08-03"
+      delai_execution: {valeur: 150, unite: jours_calendaires, source: "CCAP, art. 6", inclusion_jour_initial: false, report_jour_non_ouvrable: false}
+
+  - id: AFI-2026-108
+    objet: "Éclairage public de la zone industrielle d'Enfidha"
+    nature: travaux
+    secteur: autre
+    montant_estime_ttc: "620000.000"
+    procedure: simplifiee
+    phase: execution
+    direction: DIR-AMENAGEMENT-FICTIF
+    confidentialite: interne
+    date_limite_offres: "2025-11-28"
+    contrat:
+      titulaire: "Lumière Industrie"
+      montant_marche_ttc: "604000.000"
+      montant_marche_ht: "507563.025"
+      date_ordre_service_commencement: "2026-01-12"
+      delai_execution: {valeur: 200, unite: jours_calendaires, source: "CCAP, art. 8", inclusion_jour_initial: false, report_jour_non_ouvrable: false}
+      penalites: {statut: FICTIF_valide_pour_tests, source: "CCAP, art. 15", formule: "assiette * taux_par_jour * jours_retard, plafonnée", assiette: montant_marche_ht, taux_par_jour: "0.001", unite_retard: jours_calendaires, plafond_pct: "5", plafond_base: montant_final_ht, valide_par: null}
+
+  - id: AFI-2027-105
+    objet: "Études géotechniques de la future zone industrielle d'El Fahs"
+    nature: etudes
+    secteur: autre
+    montant_estime_ttc: "220000.000"
+    procedure: null
+    phase: preparation
+    direction: DIR-AMENAGEMENT-FICTIF
+    confidentialite: interne
+    date_limite_offres: null
+    contrat: {}
+
+  - id: AFI-2026-106
+    objet: "Construction de bâtiments industriels modulaires à Kasserine"
+    nature: travaux
+    secteur: autre
+    montant_estime_ttc: "3400000.000"
+    procedure: appel_offres_ouvert
+    phase: evaluation
+    direction: DIR-AMENAGEMENT-FICTIF
+    confidentialite: interne
+    date_limite_offres: "2026-11-25"
+    contrat: {}
+
+  - id: AFI-2026-107
+    objet: "Assistance à maîtrise d'ouvrage pour le système d'information géographique foncier"
+    nature: services
+    secteur: tic
+    montant_estime_ttc: "180000.000"
+    procedure: simplifiee
+    phase: publication
+    direction: DIR-INFORMATIQUE-FICTIF
+    confidentialite: interne
+    date_limite_offres: "2026-12-22"
+    contrat: {}
+
+  - id: AFI-2027-109
+    objet: "Acquisition de véhicules de chantier pour les directions régionales"
+    nature: fournitures_biens
+    secteur: autre
+    montant_estime_ttc: "420000.000"
+    procedure: null
+    phase: programmation
+    direction: DIR-FINANCES-FICTIF
+    confidentialite: interne
+    date_limite_offres: null
+    contrat: {}
+
+  - id: AFI-2025-110
+    objet: "Aménagement de la zone industrielle de Jendouba : assainissement et voirie"
+    nature: travaux
+    secteur: autre
+    montant_estime_ttc: "1750000.000"
+    procedure: appel_offres_ouvert
+    phase: reglement_definitif
+    direction: DIR-AMENAGEMENT-FICTIF
+    confidentialite: interne
+    date_limite_offres: "2024-10-18"
+    contrat:
+      titulaire: "Société Méditerranéenne de Travaux"
+      date_reception_definitive: "2026-10-30"
+
+# Relevés d'avancement physique déclarés (source : rapport de chantier de démonstration).
+releves:
+  AFI-2026-101: [["2026-04-15", 8], ["2026-06-01", 22], ["2026-07-15", 39], ["2026-09-01", 55], ["2026-10-15", 66], ["2026-11-30", 74]]
+  AFI-2025-102: [["2025-11-20", 18], ["2026-01-20", 35], ["2026-03-20", 52], ["2026-05-20", 68], ["2026-07-20", 79], ["2026-10-20", 86]]
+  AFI-2026-103: [["2026-07-15", 12], ["2026-09-01", 27], ["2026-10-15", 41], ["2026-11-30", 50]]
+  AFI-2026-104: [["2026-09-15", 20], ["2026-10-30", 46], ["2026-11-30", 63]]
+  AFI-2026-108: [["2026-02-28", 15], ["2026-04-30", 44], ["2026-06-30", 71], ["2026-09-30", 88], ["2026-11-25", 95]]
+
+# Étapes de décomptes (suivi seulement ; l'agent ne paie jamais).
+decomptes:
+  - {marche: AFI-2026-101, decompte: "Décompte n° 1", etapes: [[constatation, "2026-05-05", "410000.000"], [mandatement, "2026-05-26", "410000.000"], [paiement, "2026-06-09", "410000.000"]]}
+  - {marche: AFI-2026-101, decompte: "Décompte n° 2", etapes: [[constatation, "2026-08-04", "525000.000"], [mandatement, "2026-09-01", "525000.000"], [paiement, "2026-09-15", "525000.000"]]}
+  - {marche: AFI-2026-101, decompte: "Décompte n° 3", etapes: [[constatation, "2026-11-03", "380000.000"]]}
+  - {marche: AFI-2025-102, decompte: "Décompte n° 4", etapes: [[constatation, "2026-06-02", "240000.000"], [mandatement, "2026-07-14", "240000.000"], [paiement, "2026-07-30", "240000.000"]]}
+  - {marche: AFI-2025-102, decompte: "Décompte n° 5", etapes: [[constatation, "2026-10-28", "160000.000"], [mandatement, "2026-11-20", "160000.000"]]}
+  - {marche: AFI-2026-108, decompte: "Décompte n° 2", etapes: [[constatation, "2026-07-06", "190000.000"], [mandatement, "2026-07-31", "190000.000"], [paiement, "2026-08-12", "190000.000"]]}
+  - {marche: AFI-2026-103, decompte: "Décompte n° 1", etapes: [[constatation, "2026-10-20", "205000.000"], [mandatement, "2026-11-12", "205000.000"]]}
+
+# Demandes adressées à une personne habilitée (l'agent ne décide jamais).
+demandes:
+  - {marche: AFI-2025-102, role: acheteur_public, objet: "Examiner la demande d'avenant n° 1 (prolongation de 45 jours) déposée par le titulaire"}
+  - {marche: AFI-2026-101, role: direction_financiere, objet: "Mandater le décompte n° 3 (constaté le 03/11/2026)"}
+  - {marche: AFI-2026-108, role: direction_generale, objet: "Décider de la suite à donner au retard d'exécution (échéance contractuelle dépassée)"}
+  - {marche: AFI-2026-107, role: secretariat_permanent, objet: "Préparer la convocation de la commission d'ouverture des plis (date limite le 22/12/2026)"}
+  - {marche: AFI-2026-106, role: membre_commission, objet: "Examiner le rapport d'évaluation des offres avant la séance de la commission"}
+  - {marche: AFI-2026-104, role: direction_technique, objet: "Transmettre le rapport de chantier de novembre avec justificatif"}
+
+# Cinq espaces : les rôles techniques sont regroupés par compte (un compte peut porter plusieurs rôles).
+# Deux comptes au service des marchés : une validation N2 exige une personne différente du demandeur.
+comptes:
+  - {id: agent_marches, libelle: "Service des marchés", roles: [service_marches, acheteur_public, admin_juridique]}
+  - {id: acheteur, libelle: "Service des marchés, chef de service (valideur)", roles: [service_marches, acheteur_public, admin_juridique]}
+  - {id: tech_amenagement, libelle: "Direction technique"}
+  - {id: financier, libelle: "Direction financière"}
+  - {id: dg, libelle: "Direction générale"}
+  - {id: membre_commission, libelle: "Commission des marchés", roles: [membre_commission, secretariat_permanent]}
+masquer: [secretariat, admin_juridique, juriste_2, invite]
+
+# Demandes d'action en attente de validation (N2) : créées par l'outil réel, au nom du demandeur.
+# Le valideur (autre personne habilitée) les approuve ou les refuse dans « Validations ».
+validations:
+  - demandeur: tech_amenagement
+    agent: execution
+    outil: record_physical_progress
+    parametres: {marche_id: AFI-2026-103, date_releve: "2026-12-05", avancement_pct: 56, source_information: "Rapport mensuel de chantier de novembre", author_information: "Maître d'œuvre"}
+  - demandeur: financier
+    agent: execution
+    outil: track_payments
+    parametres: {marche_id: AFI-2025-102, decompte: "Décompte n° 5", etape: paiement, date_etape: "2026-12-04", montant: "160000.000", piece: "Avis de virement n° 2026-1187"}
+  - demandeur: agent_marches
+    agent: execution
+    outil: record_physical_progress
+    parametres: {marche_id: AFI-2026-104, date_releve: "2026-12-03", avancement_pct: 66, source_information: "Procès-verbal de visite de chantier", author_information: "Direction technique"}

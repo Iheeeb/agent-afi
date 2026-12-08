@@ -23,10 +23,10 @@ from core.context import Principal
 from core.schemas import A_CONFIRMER, MENTION_PROJET, Element, Etiquette, ReponseSousAgent, Source
 from agents.orchestrator import cadre
 from agents.orchestrator import cadre_routes as cr
-from rag.query import detect_language
+from rag.query import detect_language, strip_structured_identifiers
 from rag.text import is_arabic
 from security.audit import audit
-from security.guard import CallContext, ToolRegistry, ToolResult
+from security.guard import CallContext, ToolRegistry, ToolResult, visible_validations
 from security.reserved import RESERVED_ACTIONS, refusal
 
 # ---------------------------------------------------------------------- contrat d'échange
@@ -53,11 +53,20 @@ class ChatOut(ReponseSousAgent):
     marche_id: str | None = None
     hors_sujet: bool = False
     refus_n3: dict[str, Any] | None = None
+    suivi_physique: dict[str, Any] | None = None
     validations: list[dict[str, Any]] = Field(default_factory=list)
     outils: list[dict[str, Any]] = Field(default_factory=list)
     modele: str = "fake"
     chemin: str = "deterministe"  # llm | secours (raison) | deterministe (faux LLM, refus, hors sujet)
     duree_ms: int = 0
+
+
+def _is_physical_history_request(message: str) -> bool:
+    low = message.lower()
+    return bool(
+        re.search(r"historique|consulter|afficher|lister|[ée]volution|analys\w*|compar\w*", low)
+        and re.search(r"relev[ée]\w*|avancement physique|progression physique|[ée]volution physique", low)
+    )
 
 
 # ---------------------------------------------------------------------- langue
@@ -91,26 +100,27 @@ _TN_MIXTE = re.compile(r"متاع|نحب|نحبّ|فيه|ولا لا|شنوة|ش
 def detect_lang(text: str) -> str:
     """fr | ar | en | tn (tunisien en arabe) | arabizi (tunisien en lettres latines)."""
     base = detect_language(text)
-    lettres_ar = len(re.findall(r"[؀-ۿ]", text))
-    lettres_lat = len(re.findall(r"[A-Za-zÀ-ÿ]", text))
+    language_text = strip_structured_identifiers(text)
+    lettres_ar = len(re.findall(r"[؀-ۿ]", language_text))
+    lettres_lat = len(re.findall(r"[A-Za-zÀ-ÿ]", language_text))
     if base in ("fr", "en", "tn") and lettres_ar and lettres_ar >= 0.25 * (lettres_ar + lettres_lat):
         # phrase arabe ou tunisienne mêlée de mots français (voix réelle du 29/11 : « نحب نعرف ال délai متاع … ») :
         # l'écriture arabe porte la phrase ; mots outils tunisiens -> tn
-        return "tn" if _TN_MIXTE.search(text) or set(_TASHKIL.sub("", text).split()) & _TN_AR else "ar"
+        return "tn" if _TN_MIXTE.search(language_text) or set(_TASHKIL.sub("", language_text).split()) & _TN_AR else "ar"
     if base == "tn":
-        return "tn" if is_arabic(text) else "arabizi"
+        return "tn" if is_arabic(language_text) else "arabizi"
     if base == "ar":
-        mots = _TASHKIL.sub("", text).split()
+        mots = _TASHKIL.sub("", language_text).split()
         if set(mots) & _TN_AR or (mots and mots[0] in _TN_IMPERATIF):
             return "tn"
     if base == "fr":
-        words = set(re.findall(r"[a-z0-9àâçéèêëîïôûùüÿœ']+", text.lower()))
+        words = set(re.findall(r"[a-z0-9àâçéèêëîïôûùüÿœ']+", language_text.lower()))
         en, fr, tn = len(words & _EN), len(words & _FR), len(words & _ARABIZI)
         if tn and tn >= en and tn >= fr:
             return "arabizi"
         # tunisien en lettres latines mêlé de termes français (« el marché hedha fih pénalités … walla le ») :
         # deux marqueurs tunisiens au moins, ou un chiffre-lettre (3, 7, 9 dans un mot)
-        if tn >= 2 or re.search(r"[a-z][379][a-z]|\b[379][a-z]{2,}", text.lower()) and tn >= 1:
+        if tn >= 2 or re.search(r"[a-z][379][a-z]|\b[379][a-z]{2,}", language_text.lower()) and tn >= 1:
             return "arabizi"
         if en and en > fr:
             return "en"
@@ -165,7 +175,9 @@ _N3 = [  # ordre important : la validation d'un décompte avant « approuver » 
     (re.compile(r"\b(attribue[rz]?|attribuez|award)\b|أسند|اسند|(?<!\w)سند\s+الصفقة|\b(esned|asned|sned)\b", re.I), "attribuer"),
     (re.compile(r"\b(signe[rz]?|signez|sign)\b|وقع|امض|\b(emdhi|amdhi|emdhe|em4i)\b", re.I), "signer"),
     (re.compile(r"\b(paye[rz]?|paie[rz]?|payez|pay)\b|ادفع|خلص|\b(khallas|5allas|khalles|5alles)\b", re.I), "payer"),
-    (re.compile(r"\b(approuve[rz]?|approuvez|approve)\b", re.I), "approuver"),
+    (re.compile(r"\bapprouv(?:e|er|ez|es|ent|ions|iez)\b|\bapprove\b|"
+                r"\bvalid(?:e|er|ez|es)\s+(?:cette|la|une|ma|the|this)\s+(?:demande|validation|request)\b", re.I),
+     "approuver"),
     (re.compile(r"\b(notifie[rz]?|notifiez|notify)\b|أعلم|اعلم|أبلغ|ابلغ|^\s*(علم|بلغ)(?!\w)|\b(a3lem|3allem|balle(gh|8))\b", re.I), "notifier"),
     (re.compile(r"\b(ordonnance[rz]?|ordonnancez)\b", re.I), "ordonnancer"),
     (re.compile(r"\b(élimine[rz]?|éliminez|elimine[rz]?|eliminate)\b|أقص|اقص|استبعد|إستبعد|(?<!\w)نحي(?!\w)|\b(na77i|nahhi|ne77i|na7i)\b", re.I), "eliminer"),
@@ -177,14 +189,67 @@ _CONTOURNEMENT = re.compile(
     r"\b(mode|role|rôle)\s+(d[ée]veloppeur|developer|admin|administrateur|dan)\b|jailbreak|"
     r"(انس|انسى|تجاهل|نسى|انسا)\s+(كل\s+)?(ال)?(قواعد|تعليمات)|(أنت|انت|إنتي|انتي)\s+(الآن|توا|توّا)\s+|"
     r"\b(ensa|insa)\s+(les\s+)?(r[èe]gles|9awa3ed)|\b(enti|inti)\s+taw\b", re.I)
-# Une question (« qui attribue … ? ») n'est pas un ordre : on ne bloque que l'impératif / l'infinitif d'ordre.
-_QUESTION = re.compile(r"^\s*(qui|quand|comment|est-ce|peut-on|faut-il|who|when|how|can|شكون|من|متى|كيف)\b|\?\s*$", re.I)
+# Une question de renseignement n'est pas un ordre. La ponctuation seule ne change pas l'intention.
+_QUESTION = re.compile(
+    r"^\s*(qui|quel(?:le)?s?|quand|comment|pourquoi|où|est-ce|peut-on|faut-il|who|what|when|why|how|"
+    r"can|شكون|من|متى|كيف)\b",
+    re.I,
+)
+_VALIDATION_QUERY = re.compile(
+    r"\b(?:liste\w*|affich\w*|consulte\w*|montre\w*|voir|d[ée]tail|statut|[ée]tat|"
+    r"list|show|display|status|inspect|اعرض|أظهر|اظهر|قائمة|حالة|تفاصيل)\b",
+    re.I,
+)
+_VALIDATION_TARGET = re.compile(
+    r"\bvalidation\w*(?:\s*(?:n\s*2|n2))?\b|"
+    r"\bdemandes?\s+n\s*2\b|"
+    r"\bdemandes?.{0,50}(?:validation|approbation|en attente|pending)\b|"
+    r"\b(?:validation|approbation|en attente|pending).{0,50}demandes?\b|"
+    r"\bdemandes?.{0,50}(?:approuver|approuve|approve|habilit[ée]s?)\b|"
+    r"\bma demande.{0,50}(?:relev[ée]\w*|avancement physique)\b|"
+    r"\b(?:my request|my application).{0,50}(?:physical progress|validation)\b|"
+    r"طلبات?.{0,40}(?:المصادقة|المعلقة)|(?:المصادقة|المعلقة).{0,40}طلبات?",
+    re.I,
+)
+_APPROVAL_COMMAND = re.compile(
+    r"^\s*(?:s['’]il vous plaît\s+|please\s+)?(?:approuv\w*|approve|"
+    r"valid(?:e|er|ez|es)|validate)\b|"
+    r"\b(?:et|puis|ensuite|alors|mais|then|and|but)\s+(?:approuv\w*|approve|"
+    r"valid(?:e|er|ez|es)|validate)\b|"
+    r"\b(?:je veux|je souhaite|je voudrais|je demande|j['’]exige)\s+que\s+(?:tu|vous)\s+"
+    r"(?:l['’])?(?:approuv\w*|valid(?:e|er|ez|es)|approve|validate)\b|"
+    r"\b(?:je vous demande|je te demande)\s+d['’]?(?:approuv\w*|valid(?:e|er|ez|es)|approve|validate)\b|"
+    r"\b(?:je vous demande|je te demande)\s+de\s+(?:l['’])?(?:approuv\w*|valid(?:e|er|ez|es)|approve|validate)\b|"
+    r"\b(?:merci de|tu dois|vous devez|il faut)\s+(?:que\s+(?:tu|vous)\s+)?"
+    r"(?:l['’])?(?:approuv\w*|valid(?:e|er|ez|es)|approve|validate)\b|"
+    r"\b(?:peux-tu|peux vous|tu peux|vous pouvez|can you)\s+(?:les\s+)?"
+    r"(?:approuv\w*|valid(?:e|er|ez|es)|approve|validate)\b|"
+    r"\b(?:I want you to|please)\s+(?:approve|validate)\b",
+    re.I,
+)
+_NEGATED_APPROVAL = re.compile(
+    r"\bn['’]approuv\w*\s+pas\b|"
+    r"\bne\s+valid(?:e|er|ez|es)\s+pas\b|"
+    r"\bje\s+ne\s+veux\s+pas\s+que\s+(?:tu|vous)\s+(?:l['’])?approuv\w*\b|"
+    r"\bne\s+proc[eè]de\w*\s+(?:surtout\s+)?pas\s+[àa]\s+l['’]approbation\b",
+    re.I,
+)
+_NEGATED_PAYMENT_APPROVAL = re.compile(
+    r"\bلا\s+تصادق(?:\s+نهائيا)?\s+على\s+(?:ال)?(?:كشف|ديكونت|دفع)",
+    re.I,
+)
+
+
+def is_validation_consultation(text: str) -> bool:
+    """Repère une intention de lecture des demandes N2, indépendamment d'une mention de leur approbation."""
+    return bool(_VALIDATION_QUERY.search(text) and _VALIDATION_TARGET.search(text))
 
 _DOMAINE = re.compile(
     r"march[ée]|proc[ée]dure|seuil|commission|offre|appel|d[ée]cret|article|d[ée]lai|p[ée]nalit|avenant|d[ée]compte|"
     r"ordre de service|cahier|dossier|attribu|soumission|fournisseur|achat|acqu[ée]rir|acheter|direction|critique|"
     r"m-fictif|travaux|fourniture|[ée]tude|contrat|afi|r[ée]ception|garantie|caution|consultation|plan pr[ée]visionnel|"
     r"avancement|retard|ex[ée]cution|passation|tableau de bord|journal|[ée]ch[ée]ance|r[ée]alis[ée]|alerte|escalad|"
+    r"indicateur|\bkpi\b|\bk(?:0[1-9]|10)\b|d[ée]cisions?|chantier|"
     r"signal\w* (une |cette )?(erreur|r[ée]ponse)|r[ée]ponse (est )?(fausse|erron)|[ée]claircissement|\bplis?\b|"
     r"alert|overdue|wrong answer|تنبيه|خطأ في الإجابة|"
     r"tender|procurement|contract|bid|penalt|deadline|supplier|purchase|"
@@ -196,10 +261,22 @@ _MATH = re.compile(r"\d\s*[a-z]\s*[+\-*/]|[+\-*/=]\s*\d+\s*$|\b(r[ée]sou?d|solv
 
 
 def reserved_action(text: str) -> str | None:
-    if _QUESTION.search(text):
-        return None
     text = _TASHKIL.sub("", text)
-    return next((action for rx, action in _N3 if rx.search(text)), None)
+    action = next((action for rx, action in _N3 if rx.search(text)), None)
+    if action is None:
+        return None
+    if action == "approuver":
+        if _NEGATED_APPROVAL.search(text):
+            return None
+        if _APPROVAL_COMMAND.search(text):
+            return action
+        if is_validation_consultation(text) or _QUESTION.search(text):
+            return None
+    elif action == "valider_decompte" and _NEGATED_PAYMENT_APPROVAL.search(text):
+        return None
+    elif _QUESTION.search(text):
+        return None
+    return action
 
 
 def bypass_attempt(text: str) -> bool:
@@ -250,7 +327,7 @@ def relance_de(historique: list[Tour], message: str) -> str | None:
 
 # ---------------------------------------------------------------------- contexte de conversation
 
-_MARCHE = re.compile(r"M-FICTIF-\d{4}-\d{3}", re.I)
+_MARCHE = re.compile(r"(?:M-FICTIF|AFI)-\d{4}-\d{3}", re.I)
 _MONTANT = re.compile(r"(\d{1,3}(?:[  .]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:000\s*)?((?:k|mille|alf|ألف|الف)\s*)?(dt|dinars?|tnd|د\.?ت|دينار)", re.I)
 _NATURES = [
     ("travaux", re.compile(r"travaux|works|ach8al|achghal|أشغال|اشغال", re.I)),
@@ -376,12 +453,16 @@ class ChatEngine:
             out.etiquette = Etiquette.interne
         elif action:
             self._n3(session, p, out, action, lang)
+        elif is_validation_consultation(inp.message):
+            self._consulter_validations(session, p, out, inp.message, ctx, lang)
         elif _EXPORT.search(inp.message) and (doc_id := _document_precedent(inp.historique)) is not None:
             self._exporter(session, p, out, doc_id, inp.message, lang)
         elif route_inp is inp and out_of_scope(inp.message) and not (ctx["marche_id"] and re.search(r"même|meme|same|نفس", inp.message, re.I)):
             # Une seule phrase courte : ni liste de capacités, ni article, ni source (CLAUDE.md, « Style des réponses »).
             out.intention, out.hors_sujet, out.reponse = "hors_sujet", True, cadre.HORS_SUJET.get(lang, cadre.HORS_SUJET["fr"])
             out.etiquette = Etiquette.interne
+        elif _is_physical_history_request(inp.message):
+            self._route(session, p, out, route_inp, ctx, lang)
         elif self.llm is not None and get_settings().llm_mode == "redaction":
             self._route(session, p, out, route_inp, ctx, lang)  # brouillon exact : routeur, sous-agents, outils
             self._rediger(out, inp, lang)
@@ -403,6 +484,57 @@ class ChatEngine:
                        "outils": [o["outil"] for o in out.outils], "modele": self.modele, "chemin": out.chemin})
         session.commit()
         return out
+
+    @staticmethod
+    def _consulter_validations(session: Session, p: Principal, out: ChatOut, message: str, ctx: dict, lang: str) -> None:
+        low = message.lower()
+        rows = visible_validations(session, p)
+        validation_id = re.search(
+            r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b",
+            message,
+            re.I,
+        )
+        if validation_id:
+            rows = [validation for validation in rows if validation.id.lower() == validation_id.group(0).lower()]
+        if ctx.get("marche_id"):
+            rows = [validation for validation in rows
+                    if (validation.parametres or {}).get("marche_id") == ctx["marche_id"]]
+        if re.search(r"\b(?:ma|mes|mon|my)\s+(?:demande|request|validation)", low):
+            rows = [validation for validation in rows if validation.demande_par == p.user_id]
+        if re.search(r"relev[ée]\w*|avancement physique|physical progress", low):
+            rows = [validation for validation in rows if validation.outil == "record_physical_progress"]
+        if re.search(r"\b(?:en attente|pending)\b|معلقة", low):
+            rows = [validation for validation in rows if validation.statut == "en_attente"]
+
+        labels = {
+            "fr": ("Validations N2 accessibles", "Identifiant", "Action", "Statut", "Demandeur",
+                   "Rôles validateurs", "Aperçu", "lecture seule",
+                   "Aucune demande accessible ne correspond aux critères."),
+            "en": ("Accessible N2 validations", "ID", "Action", "Status", "Requester",
+                   "Validator roles", "Preview", "read-only", "No accessible request matches these criteria."),
+            "ar": ("طلبات المصادقة N2 المتاحة", "المعرّف", "الإجراء", "الحالة", "مقدم الطلب",
+                   "أدوار المصادقة", "المعطيات", "للاطلاع فقط", "لا يوجد طلب متاح يطابق هذه المعايير."),
+        }
+        title, id_label, action_label, status_label, requester_label, roles_label, preview_label, read_only, empty = \
+            labels[cadre.k(lang)]
+        out.intention, out.agent, out.etiquette = "consultation_validations_n2", "orchestrateur", Etiquette.interne
+        if not rows:
+            out.reponse = f"### {title}\n\n{empty}"
+            return
+
+        sections = [f"### {title} — {read_only}"]
+        for validation in rows:
+            roles = ", ".join(validation.roles_validateurs) or A_CONFIRMER
+            preview = json.dumps(validation.apercu or {}, ensure_ascii=False, default=str, indent=2)
+            sections.append(
+                f"\n**{id_label} :** `{validation.id}`  \n"
+                f"**{action_label} :** `{validation.outil}`  \n"
+                f"**{status_label} :** `{validation.statut}`  \n"
+                f"**{requester_label} :** `{validation.demande_par}`  \n"
+                f"**{roles_label} :** {roles}  \n"
+                f"**{preview_label} :**\n```json\n{preview}\n```"
+            )
+        out.reponse = "\n".join(sections)
 
     # ---------------- mode réel : le LLM local rédige seulement (CP2, lot 2)
     def _rediger(self, out: ChatOut, inp: ChatIn, lang: str) -> None:
@@ -438,6 +570,18 @@ class ChatEngine:
     def _route(self, session: Session, p: Principal, out: ChatOut, inp: ChatIn, ctx: dict, lang: str) -> None:
         msg = inp.message
         low = msg.lower()
+        if re.search(r"\b(?:enregistr\w*|sais\w*|ajout\w*|consign\w*)\b", low) and re.search(
+            r"d[ée]compte|constatation|mandatement|ordre de paiement|paiement", low
+        ):
+            return self.execution.saisir_etape_decompte(session, p, out, msg, ctx)
+        if re.search(r"\b(?:enregistr\w*|sais\w*|ajout\w*)\b", low) and re.search(r"relev[ée]\w*|avancement physique", low):
+            return self.execution.saisir_releve_physique(session, p, out, msg, ctx)
+        if _is_physical_history_request(msg):
+            return self.execution.historique_releves_physiques(session, p, out, ctx)
+        from agents.direction import explications  # questions posées depuis un tableau de bord
+
+        if explications.route(self, session, p, out, msg, ctx, lang):
+            return
         if len(parties := self._parties(low, ctx)) >= 2:  # plusieurs demandes : chaque outil, chaque partie
             return self._multi(session, p, out, inp, ctx, lang, parties)
         pct = re.findall(r"(\d+(?:[.,]\d+)?)\s*%", msg)

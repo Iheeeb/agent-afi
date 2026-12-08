@@ -8,7 +8,7 @@ from agents.orchestrator.chat import ChatIn, Tour, conversation_context
 from apps.api import main
 from core.context import load_principal
 from core.models import ConversationFile, ConversationMessage
-from tests.api_client import MOT_DE_PASSE_DEMO
+from tests.api_client import demo_password
 
 
 @pytest.fixture
@@ -21,7 +21,7 @@ def api(official_session):
 
 def _login(c, user):
     c.post("/api/logout")
-    assert c.post("/api/login", json={"user_id": user, "mot_de_passe": MOT_DE_PASSE_DEMO}).status_code == 200
+    assert c.post("/api/login", json={"user_id": user, "mot_de_passe": demo_password()}).status_code == 200
 
 
 def _chat(c, conv, msg, historique=None):

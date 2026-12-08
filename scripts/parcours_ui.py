@@ -61,7 +61,7 @@ def main() -> None:
             page.js("localStorage.clear(); fetch('/api/logout', {method: 'POST'})")
             page.cmd("Page.navigate", url=url)
             ok("écran de connexion", attendre(page, "!document.querySelector('#login').hidden", 10))
-            mdp = json.dumps(os.environ.get("AFI_DEMO_MDP", "AFI-demo-2026"))
+            mdp = json.dumps(os.environ["AFI_DEMO_MDP"])
             page.js(f"document.querySelector('#login-user').value='agent_marches'; document.querySelector('#login-mdp').value={mdp};"
                     "document.querySelector('#login-form').requestSubmit()")
             ok("connexion", attendre(page, "document.querySelector('#login').hidden", 10))

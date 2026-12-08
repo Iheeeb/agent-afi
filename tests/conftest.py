@@ -62,6 +62,7 @@ def _isolated_settings(request, monkeypatch, tmp_path):
     monkeypatch.setenv("STT_PROVIDER", "fake")
     monkeypatch.setenv("RAG_CORPUS_FICTIF", "true")  # corpus FICTIF : mécanismes testés ; exclu en mode réel
     monkeypatch.setenv("LLM_MODE", "agents")  # tests du chemin outils ; le mode rédaction : tests/test_mode_reel.py
+    monkeypatch.setenv("DONNEES_DEMO", "false")  # jeu de démonstration (.env local) : jamais dans les tests
     reset_stt_cache()
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "files"))
     monkeypatch.setenv("INBOX_DIR", str(tmp_path / "inbox"))

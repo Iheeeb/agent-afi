@@ -81,7 +81,7 @@ def main() -> None:
             page.cmd("Page.navigate", url=url)
             ok("écran de connexion", attendre(page, "!!document.querySelector('#login-mdp') && document.querySelector('#login-user').options.length > 0", 15))
             shot("1-connexion")
-            mdp = json.dumps(os.environ.get("AFI_DEMO_MDP", "AFI-demo-2026"))
+            mdp = json.dumps(os.environ["AFI_DEMO_MDP"])
             page.js(f"setv('#login-user', 'agent_marches'); setv('#login-mdp', {mdp}); btn('Se connecter').click()")
             ok("connexion", attendre(page, "!!document.querySelector('#saisie')", 15))
             ok("accueil : 4 cas de démo", page.js("[...document.querySelectorAll('main section li button')].length") == 4)

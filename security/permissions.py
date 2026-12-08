@@ -23,8 +23,17 @@ def _conf_allowed(p: Principal) -> list[str]:
     return [c.value for c, r in CONF_RANK.items() if r <= max_rank]
 
 
+def _demo() -> bool:
+    """Jeu de démonstration (DONNEES_DEMO=true) : les marchés de test M-FICTIF-* sont masqués de l'interface."""
+    from core.config import get_settings
+
+    return get_settings().donnees_demo
+
+
 def can_read_market(p: Principal, m: Market) -> bool:
     if not p.roles:
+        return False
+    if _demo() and m.id.startswith("M-FICTIF-"):
         return False
     if m.confidentialite not in _conf_allowed(p):
         return False
@@ -36,4 +45,5 @@ def market_read_filter(p: Principal) -> ColumnElement[bool]:
     if not p.roles:
         return false()
     direction_ok = true() if "*" in p.directions else Market.direction.in_(p.directions or ["__aucune__"])
-    return Market.confidentialite.in_(_conf_allowed(p)) & or_(direction_ok)
+    filtre = Market.confidentialite.in_(_conf_allowed(p)) & or_(direction_ok)
+    return filtre & Market.id.notlike("M-FICTIF-%") if _demo() else filtre

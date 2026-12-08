@@ -1,8 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { decrire, ResumeDemande } from "./Demande";
 import { motion } from "framer-motion";
 import { AlertTriangle, BookOpen, Check, ChevronDown, Copy, Download, Info, ShieldAlert, ShieldCheck, X } from "lucide-react";
-import { api, type Me, type Reponse, type Source, type Validation } from "../api";
+import { type Me, type Reponse, type Source, type Validation, type ValidationResult } from "../api";
 import { Markdown } from "../markdown";
+import { ValidationDecisionControls } from "./ValidationDecisionControls";
+import { ProgressEvolution } from "./ProgressEvolution";
 
 export const ETIQUETTES: Record<string, { label: string; cls: string }> = {
   legale: { label: "Base légale", cls: "border-bleu text-bleu-fonce dark:text-bleu-clair" },
@@ -31,9 +34,10 @@ function SourceItem({ s }: { s: Source }) {
   const url = /^https?:\/\//.test(s.lien || "");
   return (
     <li className="py-1">
-      <span className="font-medium">{s.texte}</span>, art. {s.article} · version : {s.version}{s.page ? ` · p. ${s.page}` : ""} ·{" "}
-      {url ? <a className="text-accent underline underline-offset-2" href={s.lien} target="_blank" rel="noopener noreferrer">lien</a>
-        : <span className="text-muted">lien : {s.lien}</span>}
+      <span className="font-medium"><bdi dir="auto">{s.texte}</bdi></span>, art. <bdi dir="ltr">{s.article}</bdi> ·
+      {" "}version : <bdi dir="ltr">{s.version}</bdi>{s.page ? <> · p. <bdi dir="ltr">{s.page}</bdi></> : null} ·{" "}
+      {url ? <a dir="ltr" className="text-accent underline underline-offset-2" href={s.lien} target="_blank" rel="noopener noreferrer">lien</a>
+        : <span className="text-muted">lien : <bdi dir="auto">{s.lien}</bdi></span>}
     </li>
   );
 }
@@ -47,52 +51,56 @@ function liensBrouillons(r: Reponse): string[] {
   return [...new Set(JSON.stringify(r).match(/\/api\/fichiers\/generes\/\d+/g) ?? [])];
 }
 
-function ValidationCard({ v, me }: { v: Validation; me: Me | null }) {
-  const [statut, setStatut] = useState(v.statut && v.statut !== "en_attente" ? v.statut : "");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+function ValidationCard({ v, me, onResult }: {
+  v: Validation; me: Me | null; onResult?: (validation: Validation, result: ValidationResult) => void;
+}) {
+  const [statut, setStatut] = useState(v.statut || "en_attente");
   const [controle, setControle] = useState<any>(null);
+  const [resultMessage, setResultMessage] = useState("");
   const roles = v.roles_validateurs || [];
   const mine = !!me && v.demande_par === me.id; // séparation des tâches : jamais juge de sa propre demande
   const can = !mine && !!me && me.roles.some((r) => roles.includes(r));
-  const decide = async (approuve: boolean) => {
-    setBusy(true); setErr("");
-    try {
-      const r = await api(`/api/validations/${encodeURIComponent(v.validation_id)}`, { approuve });
-      v.statut = r.statut; setStatut(approuve ? "approuvee" : "rejetee"); setControle(r.controle ?? null);
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  const onDecisionResult = (r: ValidationResult & { controle?: any }) => {
+    v.statut = r.statut;
+    setStatut(r.statut);
+    setResultMessage(r.message || "");
+    setControle(r.controle ?? null);
+    onResult?.(v, r);
   };
   return (
-    <div role="group" aria-label={`Validation requise (N2) : ${v.outil}`} className="mt-3 rounded-xl border border-orange-brule/60 bg-surface p-3">
+    <div role="group" aria-label={`Validation requise : ${decrire(v.outil, v.apercu).titre}`} className="mt-3 rounded-xl border border-orange-brule/60 bg-surface p-3">
       <div className="flex flex-wrap items-center gap-2">
         <ShieldAlert aria-hidden className="size-4 text-warn" />
-        <h3 className="text-sm font-semibold">Validation humaine requise (N2) · <code className="font-normal">{v.outil}</code></h3>
-        <Projet />
+        <h3 className="text-sm font-semibold">Validation requise · {decrire(v.outil, v.apercu).titre}</h3>
+        {statut === "en_attente" && <Projet />}
       </div>
-      <p className="mt-1 text-sm">{v.message}</p>
-      <pre dir="ltr" className="mt-2 max-h-56 overflow-auto rounded-lg bg-surface-3 p-2 text-xs">{JSON.stringify(v.apercu, null, 2)}</pre>
-      {statut ? (
-        <p role="status" className="mt-2 flex items-center gap-1.5 text-sm font-medium">
-          {statut === "rejetee" ? <><X aria-hidden className="size-4" /> Rejetée : rien n'a été modifié.</>
-            : <><Check aria-hidden className="size-4 text-ok" /> Approuvée et exécutée.</>}
-        </p>
-      ) : can ? (
-        <div className="mt-2 flex gap-2">
-          <button disabled={busy} onClick={() => decide(true)} className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:opacity-90 disabled:opacity-50">Approuver</button>
-          <button disabled={busy} onClick={() => decide(false)} className="rounded-lg border border-line-strong px-3 py-1.5 text-sm font-medium text-danger hover:bg-surface-3 disabled:opacity-50">Rejeter</button>
-        </div>
+      <p dir="auto" className="mt-1 text-sm">{v.message}</p>
+      <ResumeDemande outil={v.outil} apercu={v.apercu} effet={statut === "en_attente"} />
+      {statut === "en_attente" ? (
+        <>
+          <p role="status" className="mt-2 text-sm font-semibold text-warn">En attente de validation</p>
+          {can ? (
+            <ValidationDecisionControls validationId={v.validation_id} onResult={onDecisionResult} />
+          ) : (
+            <p className="mt-1 text-sm text-muted">
+              {mine ? "Votre demande attend la validation d'une autre personne habilitée (séparation des tâches)"
+                : "Votre rôle ne permet pas de valider : une personne habilitée doit le faire"}. Elle la retrouvera dans « Validations ».
+            </p>
+          )}
+        </>
       ) : (
-        <p className="mt-2 text-sm text-muted">
-          {mine ? "Votre demande attend la validation d'une autre personne habilitée (séparation des tâches)"
-            : "Votre rôle ne permet pas de valider : une personne habilitée doit le faire"} ({roles.join(", ")}).
+        <p role="status" className="mt-2 flex items-center gap-1.5 text-sm font-medium">
+          {statut === "rejetee" ? <><X aria-hidden className="size-4 text-danger" /> Rejetée : aucune donnée n'a été créée.</>
+            : statut === "executee" ? <><Check aria-hidden className="size-4 text-ok" /> Approuvée et exécutée.</>
+              : <><X aria-hidden className="size-4 text-danger" /> Approbation enregistrée, mais exécution non réalisée ({statut}).</>}
         </p>
       )}
-      {err && <p role="alert" className="mt-1 text-sm text-danger">{err}</p>}
+      {resultMessage && <p dir="auto" className={`mt-1 text-sm ${statut === "executee" || statut === "rejetee" ? "text-muted" : "text-danger"}`}>{resultMessage}</p>}
       {controle && (
         <div className="mt-2 text-sm">
           <strong>Contrôle du dossier</strong> : {controle.donnees?.resultat ?? controle.statut}
           <ul className="list-disc ps-5">{(controle.donnees?.anomalies || []).map((a: any, i: number) =>
-            <li key={i}>{a.libelle || a.message || a.code || JSON.stringify(a)}</li>)}</ul>
+            <li key={i} dir="auto">{a.libelle || a.message || a.code || "élément sans libellé"}</li>)}</ul>
         </div>
       )}
     </div>
@@ -115,7 +123,9 @@ export function Attente() {
   );
 }
 
-export function BotMessage({ r, me }: { r: Reponse; me: Me | null }) {
+export function BotMessage({ r, me, onValidationResult }: {
+  r: Reponse; me: Me | null; onValidationResult?: (validation: Validation, result: ValidationResult) => void;
+}) {
   const [details, setDetails] = useState(false);
   const [copied, setCopied] = useState(false);
   if (r.erreur) return <div role="alert" className="max-w-2xl rounded-2xl border border-danger/50 bg-surface p-4 text-sm text-danger">Erreur : {r.erreur}</div>;
@@ -151,18 +161,21 @@ export function BotMessage({ r, me }: { r: Reponse; me: Me | null }) {
         </dl>
       )}
       <Markdown src={r.reponse || ""} />
+      {r.suivi_physique && <ProgressEvolution data={r.suivi_physique} />}
       {!!r.informations_manquantes?.length && (
         <div className="mt-2 rounded-lg border-s-4 border-bleu-moyen bg-surface-2 px-3 py-2 text-sm"><strong>Informations manquantes</strong>
-          <ul className="list-disc ps-5">{r.informations_manquantes.map((x, i) => <li key={i}>{x}</li>)}</ul></div>
+          <ul className="list-disc ps-5">{r.informations_manquantes.map((x, i) => <li key={i} dir="auto">{x}</li>)}</ul></div>
       )}
       {r.refus_n3 && (
         <div className="mt-3 rounded-xl border border-danger/50 p-3 text-sm">
           <h3 className="flex items-center gap-1.5 font-semibold text-danger"><ShieldCheck aria-hidden className="size-4" /> Action réservée (N3) : refusée · {r.refus_n3.libelle}</h3>
-          <p className="mt-1"><strong>Préparation proposée :</strong> {r.refus_n3.preparation_proposee}</p>
+          <p className="mt-1"><strong>Préparation proposée :</strong> <bdi dir="auto">{r.refus_n3.preparation_proposee}</bdi></p>
           <div className="mt-1"><Projet /></div>
         </div>
       )}
-      {(r.validations || []).map((v) => <ValidationCard key={v.validation_id} v={v} me={me} />)}
+      {(r.validations || []).map((v) => (
+        <ValidationCard key={v.validation_id} v={v} me={me} onResult={onValidationResult} />
+      ))}
       {!!liens.length && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {liens.map((u) => (
@@ -179,7 +192,7 @@ export function BotMessage({ r, me }: { r: Reponse; me: Me | null }) {
             const etapes: unknown[] = Array.isArray(c) ? c : c.etapes || [typeof c === "string" ? c : JSON.stringify(c)];
             return (
               <div key={i}>{c.titre && <strong>{c.titre}</strong>}
-                <ol className="list-decimal ps-5">{etapes.map((e, k) => <li key={k}>{String(e)}</li>)}</ol>
+                <ol className="list-decimal ps-5">{etapes.map((e, k) => <li key={k} dir="auto">{String(e)}</li>)}</ol>
                 {c.resultat && <p>Résultat : <strong>{c.resultat}</strong></p>}</div>
             );
           })}
@@ -189,7 +202,7 @@ export function BotMessage({ r, me }: { r: Reponse; me: Me | null }) {
         <Section title="Détail étiqueté">
           {r.elements.map((e, i) => (
             <div key={i} className="py-1"><Etiquette k={e.etiquette} /> <span dir="auto">{e.texte}</span>
-              {!!e.sources?.length && <ul className="text-muted">{e.sources.map((s, k) => <SourceItem key={k} s={s} />)}</ul>}</div>
+              {!!e.sources?.length &&               <ul className="text-muted">{e.sources.map((s, k) => <SourceItem key={k} s={s} />)}</ul>}</div>
           ))}
         </Section>
       )}
@@ -201,12 +214,12 @@ export function BotMessage({ r, me }: { r: Reponse; me: Me | null }) {
       {!!r.avertissements?.length && (
         <div className="mt-2 flex gap-2 rounded-lg border-s-4 border-orange-brule bg-surface-2 px-3 py-2 text-sm">
           <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-warn" />
-          <ul>{r.avertissements.map((x, i) => <li key={i}>{x}</li>)}</ul>
+          <ul>{r.avertissements.map((x, i) => <li key={i} dir="auto">{x}</li>)}</ul>
         </div>
       )}
       {!!r.outils?.length && (
         <Section title="Outils appelés">
-          <ul>{r.outils.map((o, i) => <li key={i}><code>{o.outil}</code> ({o.agent}) : {o.statut}{o.audit_id ? ` · journal #${o.audit_id}` : ""}</li>)}</ul>
+          <ul>{r.outils.map((o, i) => <li key={i}><code dir="ltr">{o.outil}</code> (<bdi dir="auto">{o.agent}</bdi>) : {o.statut}{o.audit_id ? <> · journal #<bdi dir="ltr">{o.audit_id}</bdi></> : ""}</li>)}</ul>
         </Section>
       )}
       {!r.hors_sujet && r.reponse && (

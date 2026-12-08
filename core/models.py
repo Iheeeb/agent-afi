@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import CheckConstraint, Index, JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from core.db import Base
@@ -68,6 +68,34 @@ class MarketEvent(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     saisi_par: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MarketProgressRecord(Base):
+    """Relevé physique déclaré, conservé sans écraser les observations précédentes."""
+
+    __tablename__ = "market_progress_records"
+    __table_args__ = (
+        CheckConstraint("avancement_pct >= 0 AND avancement_pct <= 100", name="ck_market_progress_pct"),
+        CheckConstraint(
+            "(corrects_id IS NULL AND correction_reason IS NULL) OR "
+            "(corrects_id IS NOT NULL AND correction_reason IS NOT NULL)",
+            name="ck_market_progress_correction_pair",
+        ),
+        Index("uq_market_progress_corrects_id", "corrects_id", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    market_id: Mapped[str] = mapped_column(ForeignKey("markets.id"), index=True)
+    date_releve: Mapped[date] = mapped_column(Date)
+    avancement_pct: Mapped[Decimal] = mapped_column(Numeric)
+    reference_document_id: Mapped[int | None] = mapped_column(ForeignKey("imported_files.id"), nullable=True)
+    source_information: Mapped[str] = mapped_column(Text)
+    author_information: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    saisi_par: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    verification_status: Mapped[str] = mapped_column(String(32), default="declare_non_verifie")
+    corrects_id: Mapped[int | None] = mapped_column(ForeignKey("market_progress_records.id"), nullable=True)
+    correction_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class AuditLog(Base):

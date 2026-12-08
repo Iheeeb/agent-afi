@@ -9,6 +9,7 @@ const PANNEAUX = [
 ];
 import { motion } from "framer-motion";
 import { api, type Me, type User } from "../api";
+import { DALI_CORPS } from "./Dali";
 
 export function Login({ onLogged }: { onLogged: (m: Me) => void }) {
   const [users, setUsers] = useState<User[]>([]);
@@ -25,7 +26,7 @@ export function Login({ onLogged }: { onLogged: (m: Me) => void }) {
   };
   return (
     <main className="grid min-h-full lg:grid-cols-[46fr_54fr]">
-      <section className="afi-panneau flex flex-col gap-6 px-6 py-7 sm:gap-8 text-white sm:px-10 lg:px-14 lg:py-12">
+      <section className="afi-panneau relative flex flex-col gap-6 overflow-hidden px-6 py-7 sm:gap-8 text-white sm:px-10 lg:px-14 lg:py-12">
         <div className="flex items-center gap-3">
           <span className="grid size-12 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/10"><Landmark aria-hidden className="size-5" /></span>
           <div className="leading-tight">
@@ -34,11 +35,13 @@ export function Login({ onLogged }: { onLogged: (m: Me) => void }) {
           </div>
         </div>
         <div className="lg:mt-auto">
-          <h1 className="text-3xl font-bold tracking-tight lg:text-5xl">Agent des marchés publics</h1>
+          <h1 className="text-3xl font-bold tracking-tight lg:text-5xl">Marchés publics</h1>
           <Tricolore className="mt-4" />
-          <p className="mt-4 max-w-md text-base text-white/95 lg:text-lg">Passation, exécution et pilotage des marchés de l'AFI. L'agent prépare ; une personne habilitée décide.</p>
+          <p className="mt-4 max-w-md text-base text-white/95 lg:text-lg">Vos tableaux de bord et Dali, votre conseiller des marchés : il explique chaque chiffre et prépare ; une personne habilitée décide.</p>
         </div>
-        <ul className="hidden max-w-md gap-3 sm:grid lg:mb-auto">
+        <motion.img src={DALI_CORPS} alt="Dali, conseiller des marchés de l'AFI" initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5, delay: 0.2 }}
+          className="pointer-events-none absolute end-6 bottom-0 hidden h-[70%] max-h-[620px] w-auto drop-shadow-2xl xl:block" />
+        <ul className="relative z-10 hidden max-w-md gap-3 sm:grid lg:mb-auto xl:hidden">
           {PANNEAUX.map((c, i) => (
             <motion.li key={c.titre} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, delay: 0.08 * i, ease: [0.2, 0.8, 0.2, 1] }}
               className="flex gap-3.5 rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur-sm">
@@ -53,13 +56,13 @@ export function Login({ onLogged }: { onLogged: (m: Me) => void }) {
           onSubmit={submit} className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 shadow-xl sm:p-10">
           <img src="/static/brand/logo-afi.png" alt="Agence Foncière Industrielle" className="h-16 w-auto rounded-lg bg-white p-1" />
           <h2 className="mt-6 text-3xl font-bold text-bleu-fonce dark:text-ink">Connexion</h2>
-          <p className="mt-1.5 text-sm text-muted">Comptes de démonstration <span className="font-medium">FICTIFS</span>.</p>
+          <p className="mt-1.5 text-sm text-muted">Choisissez votre compte pour accéder à votre espace.</p>
           <label htmlFor="login-user" className="mt-7 block text-sm font-semibold">Compte</label>
           <div className="relative mt-1.5">
             <UserIcon aria-hidden className="pointer-events-none absolute start-3.5 top-1/2 size-[18px] -translate-y-1/2 text-muted" />
             <select id="login-user" value={uid} onChange={(e) => setUid(e.target.value)} required
               className="w-full appearance-none rounded-xl border border-line-strong bg-surface py-3 ps-11 pe-3 text-sm focus:border-accent focus:ring-2 focus:ring-accent/30 focus:outline-none">
-              {users.map((u) => <option key={u.id} value={u.id}>{u.libelle}{u.roles.length ? "" : " (aucun rôle)"}</option>)}
+              {users.map((u) => <option key={u.id} value={u.id}>{u.libelle.replace(/\s*\(FICTIF[^)]*\)/i, "")}{u.roles.length ? "" : " (aucun rôle)"}</option>)}
             </select>
           </div>
           <label htmlFor="login-mdp" className="mt-5 block text-sm font-semibold">Mot de passe</label>
@@ -78,7 +81,7 @@ export function Login({ onLogged }: { onLogged: (m: Me) => void }) {
           </button>
         </motion.form>
         <p className="flex max-w-md items-start gap-2 text-xs text-muted">
-          <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-ok" /> Session protégée : cookie HttpOnly, nombre d'essais limité. Prototype : données fictives et textes publics uniquement.
+          <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-ok" /> Session protégée : cookie HttpOnly, nombre d'essais limité.
         </p>
       </div>
     </main>

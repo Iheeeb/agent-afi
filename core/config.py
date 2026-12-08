@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     llm_allow_fictif: bool = True
     # Mode hackathon : tout contenu saisi (questions, documents) est réputé FICTIF.
     donnees_fictives: bool = True
+    # Jeu de démonstration enrichi (data/fixtures/demo) : marchés, relevés, décomptes, demandes. Jamais dans les tests.
+    donnees_demo: bool = False
 
     # RAG : "fake" pour les tests, "bge" pour BGE-M3 / bge-reranker-v2-m3.
     embedding_provider: str = "fake"

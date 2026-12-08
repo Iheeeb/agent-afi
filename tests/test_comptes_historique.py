@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from apps.api import main
 from core.models import AuditLog, Identifiant
-from tests.api_client import MOT_DE_PASSE_DEMO
+from tests.api_client import demo_password
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def api(official_session):
 
 def _login(c, user):
     c.post("/api/logout")
-    assert c.post("/api/login", json={"user_id": user, "mot_de_passe": MOT_DE_PASSE_DEMO}).status_code == 200
+    assert c.post("/api/login", json={"user_id": user, "mot_de_passe": demo_password()}).status_code == 200
 
 
 def _conv(c, msg="Un marché de travaux de 350 000 DT relève-t-il de la procédure simplifiée ?"):
@@ -36,7 +36,13 @@ def test_comptes_dans_une_table_privee(api, official_session):
     assert {"agent_marches", "dg", "juriste_2"} <= {u["id"] for u in users}
     assert all("empreinte" not in u and "mot_de_passe" not in u for u in users)
     assert api.post("/api/login", json={"user_id": "agent_marches", "mot_de_passe": "faux"}).status_code == 401
-    assert api.post("/api/login", json={"user_id": "inconnu", "mot_de_passe": MOT_DE_PASSE_DEMO}).status_code == 401
+
+
+def test_login_refuse_un_utilisateur_inconnu_meme_avec_le_mot_de_passe_demo(api):
+    assert api.post(
+        "/api/login",
+        json={"user_id": "inconnu", "mot_de_passe": demo_password()},
+    ).status_code == 401
 
 
 def test_a_ne_peut_ni_lire_ni_renommer_ni_supprimer_la_conversation_de_b(api, official_session):

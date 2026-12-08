@@ -11,7 +11,7 @@ from apps.api import main
 from core.models import GeneratedFile
 from security.guard import CallContext
 from tests import fichiers_test as F
-from tests.api_client import MOT_DE_PASSE_DEMO
+from tests.api_client import demo_password
 from tools.data.rendu import texte_sur
 from tools.documents import formats
 from tools.documents.conversation import joindre_fichier, parse_nombre
@@ -177,7 +177,7 @@ def api(official_session):
 
 
 def _login(c, user):
-    assert c.post("/api/login", json={"user_id": user, "mot_de_passe": MOT_DE_PASSE_DEMO}).status_code == 200
+    assert c.post("/api/login", json={"user_id": user, "mot_de_passe": demo_password()}).status_code == 200
 
 
 def test_api_upload_to_discussion_and_download_generated(api):

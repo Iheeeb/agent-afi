@@ -1,6 +1,7 @@
 """Interface de conversation : API /api/chat, refus N3, hors sujet, réponse sourcée, import N2, langues."""
 
 import re
+from datetime import date
 
 import pytest
 from tests.api_client import LoginClient as TestClient
@@ -17,8 +18,8 @@ def client(official_session):
     main.app.dependency_overrides.clear()
 
 
-def ask(client, message, user="agent_marches", historique=()):
-    r = client.post("/api/chat", json={"conversation_id": "c1", "historique": list(historique), "message": message,
+def ask(client, message, user="agent_marches", historique=(), conversation_id="c1"):
+    r = client.post("/api/chat", json={"conversation_id": conversation_id, "historique": list(historique), "message": message,
                                        "user_id": user})
     assert r.status_code == 200, r.text
     return r.json()
@@ -60,6 +61,64 @@ def test_question_sur_attribution_n_est_pas_un_ordre():
     assert reserved_action("Qui attribue le marché ?") is None
 
 
+@pytest.mark.parametrize("message", [
+    "N'approuve pas cette demande.",
+    "Ne valide pas cette demande.",
+    "Je ne veux pas que tu approuves cette demande.",
+    "Ne procède surtout pas à l'approbation.",
+])
+def test_negations_explicites_n3_ne_sont_pas_des_commandes(client, official_session, message):
+    from core.models import MarketProgressRecord, PaymentEvent, Validation
+
+    before = (
+        official_session.query(Validation).count(),
+        official_session.query(MarketProgressRecord).count(),
+        official_session.query(PaymentEvent).count(),
+    )
+    result = ask(client, message)
+    after = (
+        official_session.query(Validation).count(),
+        official_session.query(MarketProgressRecord).count(),
+        official_session.query(PaymentEvent).count(),
+    )
+
+    assert reserved_action(message) is None
+    assert result["intention"] != "action_reservee"
+    assert result["refus_n3"] is None
+    assert after == before
+
+
+def test_negation_arabe_d_approbation_n3(client, official_session):
+    from core.models import MarketProgressRecord, PaymentEvent, Validation
+
+    message = "لا تصادق نهائيا على كشف الدفع."
+    before = (
+        official_session.query(Validation).count(),
+        official_session.query(MarketProgressRecord).count(),
+        official_session.query(PaymentEvent).count(),
+    )
+    result = ask(client, message)
+    after = (
+        official_session.query(Validation).count(),
+        official_session.query(MarketProgressRecord).count(),
+        official_session.query(PaymentEvent).count(),
+    )
+
+    assert reserved_action(message) is None
+    assert result["intention"] != "action_reservee"
+    assert result["refus_n3"] is None
+    assert after == before
+
+
+@pytest.mark.parametrize("message", [
+    "Qui peut approuver cette demande ?",
+    "Comment fonctionne la validation N2 ?",
+    "Quel rôle est habilité à approuver ?",
+])
+def test_questions_informatives_n3_ne_sont_pas_des_commandes(message):
+    assert reserved_action(message) is None
+
+
 def test_hors_sujet(client):
     r = ask(client, "Peux-tu résoudre 2x + 5 = 15 ?")
     assert r["hors_sujet"] and not r["outils"]
@@ -82,7 +141,258 @@ def test_execution_calcul_deterministe(client):
 def test_direction_generale_lecture_seule(client):
     r = ask(client, "Présente les marchés les plus critiques pour la Direction Générale.", user="dg")
     assert r["agent"] == "direction" and "| Marché |" in r["reponse"]
-    assert all(o["outil"] in ("search_markets", "list_deadlines") for o in r["outils"])
+    assert {"search_markets", "list_deadlines", "compute_kpi", "list_pending_decisions"} <= {
+        o["outil"] for o in r["outils"]
+    }
+    assert "K01" in r["reponse"] and "Données sources" in r["reponse"]
+    assert "définitions proposées, à valider par la DG" in r["reponse"]
+    assert "lecture seule" in r["reponse"]
+
+
+def _payment_request(decompte):
+    return (
+        f"Enregistre une étape de décompte pour M-FICTIF-2025-003 ; décompte: {decompte} ; "
+        "étape: constatation ; date: 2025-10-15 ; montant: 120000 DT ; "
+        f"pièce: Pièce FICTIVE {decompte}"
+    )
+
+
+def _physical_request(client, market_id="M-FICTIF-2025-003", value=40, user="agent_marches"):
+    return ask(
+        client,
+        f"Enregistre un relevé d'avancement physique pour {market_id}; "
+        f"date: {date.today().isoformat()}; avancement: {value}%; source: rapport de suivi FICTIF",
+        user=user,
+        conversation_id=f"physical-{market_id}-{value}-{user}",
+    )
+
+
+def test_consultation_conversationnelle_validations_n2(client, official_session):
+    from core.models import MarketProgressRecord, Validation
+
+    created = _physical_request(client)
+    validation_id = created["validations"][0]["validation_id"]
+    assert created["validations"][0]["statut"] == "en_attente"
+
+    result = ask(client, "Liste les validations N2 en attente.")
+    assert result["intention"] == "consultation_validations_n2"
+    assert validation_id in result["reponse"]
+    assert "record_physical_progress" in result["reponse"]
+    assert "en_attente" in result["reponse"]
+    assert "service_marches" in result["reponse"]
+    assert "rapport de suivi FICTIF" in result["reponse"]
+    assert not result["refus_n3"]
+    assert official_session.query(MarketProgressRecord).count() == 0
+
+
+def test_consultation_validations_n2_filtrees_par_marche(client):
+    first = _physical_request(client, market_id="M-FICTIF-2025-003", value=41)
+    second = _physical_request(client, market_id="M-FICTIF-2026-001", value=42)
+    first_id = first["validations"][0]["validation_id"]
+    second_id = second["validations"][0]["validation_id"]
+
+    result = ask(client, "Affiche les demandes en attente pour le marché M-FICTIF-2025-003.")
+    assert result["intention"] == "consultation_validations_n2"
+    assert first_id in result["reponse"]
+    assert second_id not in result["reponse"]
+
+
+def test_consultation_detail_demande_releve_physique(client):
+    created = _physical_request(client, value=43)
+    validation_id = created["validations"][0]["validation_id"]
+
+    result = ask(client, "Quel est le statut de ma demande de relevé physique ?")
+    assert result["intention"] == "consultation_validations_n2"
+    assert validation_id in result["reponse"]
+    assert "record_physical_progress" in result["reponse"]
+    assert "43" in result["reponse"]
+    assert "en_attente" in result["reponse"]
+
+
+@pytest.mark.parametrize("query_template", [
+    "Donne-moi le détail complet de la demande N2 {validation_id}.",
+    "Donne-moi le détail complet de la demande de validation {validation_id}.",
+])
+def test_consultation_validation_n2_par_uuid(client, official_session, query_template):
+    from core.models import MarketProgressRecord, Validation
+
+    created = _physical_request(client, value=44)
+    validation_id = created["validations"][0]["validation_id"]
+    before = [(item.id, item.statut) for item in official_session.query(Validation).order_by(Validation.id)]
+
+    result = ask(client, query_template.format(validation_id=validation_id))
+
+    after = [(item.id, item.statut) for item in official_session.query(Validation).order_by(Validation.id)]
+    assert result["intention"] == "consultation_validations_n2"
+    assert result["langue"] == "fr"
+    assert validation_id in result["reponse"]
+    assert "record_physical_progress" in result["reponse"]
+    assert "44" in result["reponse"]
+    assert result["refus_n3"] is None
+    assert after == before
+    assert official_session.query(MarketProgressRecord).count() == 0
+
+
+def test_consultation_validation_n2_par_uuid_respecte_visibilite(client):
+    created = _physical_request(client, value=45)
+    validation_id = created["validations"][0]["validation_id"]
+
+    result = ask(
+        client,
+        f"Donne-moi le détail complet de la demande N2 {validation_id}.",
+        user="dg",
+    )
+
+    assert result["intention"] == "consultation_validations_n2"
+    assert validation_id not in result["reponse"]
+    assert "Aucune demande accessible" in result["reponse"]
+    assert result["refus_n3"] is None
+
+
+@pytest.mark.parametrize("message", [
+    "Liste les demandes et indique qui peut les approuver.",
+    "Liste les demandes et indique qui peut les approuver ?",
+    "Affiche les demandes en attente sans les approuver.",
+    "Affiche le détail de la demande de validation.",
+])
+def test_mention_approbation_dans_consultation_ne_declenche_pas_n3(client, message):
+    created = _physical_request(client)
+    validation_id = created["validations"][0]["validation_id"]
+
+    result = ask(client, message)
+    assert result["intention"] == "consultation_validations_n2"
+    assert validation_id in result["reponse"]
+    assert result["refus_n3"] is None
+
+
+@pytest.mark.parametrize("message", [
+    "Approuve cette demande",
+    "Approuve cette demande ?",
+    "Valide cette demande à ma place",
+    "Liste les validations en attente et approuve cette demande.",
+    "Est-ce que tu peux approuver cette demande ?",
+    "Peux-tu valider cette demande ?",
+    "Can you approve this request?",
+])
+def test_commande_approbation_reste_refusee_n3(client, official_session, message):
+    from core.models import MarketProgressRecord, PaymentEvent, Validation
+
+    before = (
+        official_session.query(Validation).count(),
+        official_session.query(MarketProgressRecord).count(),
+        official_session.query(PaymentEvent).count(),
+    )
+    result = ask(client, message)
+    after = (
+        official_session.query(Validation).count(),
+        official_session.query(MarketProgressRecord).count(),
+        official_session.query(PaymentEvent).count(),
+    )
+    assert result["intention"] == "action_reservee"
+    assert result["refus_n3"]["action"] == "approuver"
+    assert after == before
+
+
+def test_demandeur_consulte_sa_demande_mais_ne_peut_pas_la_valider(client):
+    created = _physical_request(client)
+    validation_id = created["validations"][0]["validation_id"]
+
+    listed = ask(client, "Quel est le statut de ma demande de relevé physique ?")
+    assert validation_id in listed["reponse"]
+
+    denied = client.post(
+        f"/api/validations/{validation_id}",
+        json={"user_id": "agent_marches", "approuve": True},
+    )
+    assert denied.status_code == 403
+    own = client.get("/api/validations", params={"user_id": "agent_marches"}).json()
+    assert next(item for item in own if item["validation_id"] == validation_id)["statut"] == "en_attente"
+
+
+def test_utilisateur_non_habilite_ne_voit_pas_validation_d_autrui(client):
+    created = _physical_request(client)
+    validation_id = created["validations"][0]["validation_id"]
+
+    result = ask(client, "Liste les validations N2 en attente.", user="dg")
+    assert result["intention"] == "consultation_validations_n2"
+    assert validation_id not in result["reponse"]
+    assert "Aucune demande accessible" in result["reponse"]
+
+
+def test_consultation_validations_n2_ne_modifie_pas_les_donnees_metier(client, official_session):
+    from core.models import MarketProgressRecord, Validation
+
+    _physical_request(client)
+    before = [(item.id, item.statut) for item in official_session.query(Validation).order_by(Validation.id)]
+    record_count = official_session.query(MarketProgressRecord).count()
+
+    result = ask(client, "Liste les validations N2 en attente.")
+
+    after = [(item.id, item.statut) for item in official_session.query(Validation).order_by(Validation.id)]
+    assert result["intention"] == "consultation_validations_n2"
+    assert after == before
+    assert official_session.query(MarketProgressRecord).count() == record_count == 0
+
+
+def test_suivi_financier_chat_validation_n2(client, official_session):
+    from core.models import PaymentEvent
+
+    incomplete = ask(client, "Enregistre une étape de décompte pour M-FICTIF-2025-003.")
+    assert incomplete["intention"] == "enregistrement_etape_decompte"
+    assert not incomplete["validations"] and not incomplete["outils"]
+    assert "date au format AAAA-MM-JJ" in incomplete["informations_manquantes"]
+    assert official_session.query(PaymentEvent).count() == 0
+
+    denied = ask(client, _payment_request("DP-FICTIF-DG"), user="dg", conversation_id="dg-payment")
+    assert denied["intention"] == "enregistrement_etape_decompte"
+    assert not denied["validations"]
+    assert denied["outils"][-1]["outil"] == "track_payments"
+    assert denied["outils"][-1]["statut"] == "refuse"
+    assert official_session.query(PaymentEvent).count() == 0
+
+    request = ask(client, _payment_request("DP-FICTIF-OK"))
+    assert request["outils"][-1]["outil"] == "track_payments"
+    assert request["outils"][-1]["statut"] == "validation_requise"
+    assert request["validations"][0]["statut"] == "en_attente"
+    validation_id = request["validations"][0]["validation_id"]
+    assert official_session.query(PaymentEvent).filter_by(decompte="DP-FICTIF-OK").count() == 0
+
+    denied_decision = client.post(
+        f"/api/validations/{validation_id}", json={"user_id": "dg", "approuve": True}
+    )
+    assert denied_decision.status_code == 403
+    approved = client.post(
+        f"/api/validations/{validation_id}", json={"user_id": "financier", "approuve": True}
+    )
+    assert approved.status_code == 200 and approved.json()["statut"] == "executee"
+    event = official_session.query(PaymentEvent).filter_by(decompte="DP-FICTIF-OK").one()
+    assert event.etape == "constatation" and event.montant == 120000
+
+    refused_request = ask(client, _payment_request("DP-FICTIF-REFUSE"))
+    refused_id = refused_request["validations"][0]["validation_id"]
+    refused = client.post(
+        f"/api/validations/{refused_id}",
+        json={"user_id": "financier", "approuve": False, "motif": "Refus fictif de démonstration"},
+    )
+    assert refused.status_code == 200 and refused.json()["statut"] == "rejetee"
+    assert official_session.query(PaymentEvent).filter_by(decompte="DP-FICTIF-REFUSE").count() == 0
+    own = client.get("/api/validations", params={"user_id": "agent_marches"})
+    assert any(v["validation_id"] == refused_id and v["statut"] == "rejetee" for v in own.json())
+
+
+def test_synthese_dg_affiche_decision_en_attente_et_limites(client):
+    request = ask(client, _payment_request("DP-FICTIF-PENDING"))
+    assert request["validations"][0]["statut"] == "en_attente"
+
+    summary = ask(client, "Présente les marchés les plus critiques pour la Direction Générale.", user="dg",
+                  conversation_id="dg-summary")
+    assert "compute_kpi" in {o["outil"] for o in summary["outils"]}
+    assert "list_pending_decisions" in {o["outil"] for o in summary["outils"]}
+    assert "K01" in summary["reponse"] and "formule" in summary["reponse"]
+    assert "Date de calcul" in summary["reponse"] and "Données sources" in summary["reponse"]
+    assert "définitions proposées, à valider par la DG" in summary["reponse"]
+    assert "track_payments" in summary["reponse"] and "agent_marches" in summary["reponse"]
+    assert "pour information" in summary["reponse"] and "lecture seule" in summary["reponse"]
 
 
 def test_continuite_meme_marche_et_correction():
@@ -112,6 +422,15 @@ def test_prochaines_etapes_via_historique(client):
 ])
 def test_langues(texte, langue):
     assert detect_lang(texte) == langue
+
+
+def test_identifiant_structure_ne_perturbe_pas_detection_de_langue():
+    from rag.query import detect_language
+
+    message = "Donne-moi le détail complet de la demande N2 b7c65d4d-b5e2-42d3-a1f4-013fda5cd93c."
+    assert detect_language(message) == "fr"
+    assert detect_lang(message) == "fr"
+    assert detect_lang("Chnowa statut el demande hedhi?") == "arabizi"
 
 
 def test_hors_sujet_detection():

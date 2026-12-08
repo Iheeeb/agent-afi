@@ -6,14 +6,16 @@ texte publié (rules/execution.yaml, rules/penalites_afi.yaml).
 """
 
 from calendar import monthrange
-from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import date, datetime, timedelta
+from decimal import InvalidOperation, ROUND_HALF_UP, Decimal
+import re
+import unicodedata
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 
-from core.models import PaymentEvent
+from core.models import MarketProgressRecord, PaymentEvent, Suspension
 from core.schemas import A_CONFIRMER, Etiquette, Source
 from security.guard import CallContext, Niveau, ToolRefused, ToolRegistry, ToolSpec
 from security.permissions import ROLES
@@ -157,6 +159,456 @@ def _pay(ctx: CallContext, inp: PayIn) -> dict:
     ctx.session.add(e)
     ctx.session.flush()
     return {"evenement_id": e.id, "message": f"Étape « {inp.etape} » du décompte {inp.decompte} enregistrée."}
+
+
+# ====================================================================== avancement physique déclaré
+class ProgressRecordIn(BaseModel):
+    marche_id: str = Field(min_length=1)
+    date_releve: date
+    avancement_pct: Decimal = Field(ge=0, le=100)
+    reference_document_id: int | None = Field(default=None, gt=0)
+    source_information: str = Field(min_length=1, max_length=1000)
+    author_information: str | None = Field(default=None, max_length=200)
+    corrects_id: int | None = Field(default=None, gt=0)
+    correction_reason: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("source_information", "author_information", "correction_reason")
+    @classmethod
+    def _trim_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("La valeur ne peut pas être vide.")
+        return value
+
+    @model_validator(mode="after")
+    def _correction_pair(self):
+        if (self.corrects_id is None) != (self.correction_reason is None):
+            raise ValueError("Une correction exige un relevé antérieur et un motif, fournis ensemble.")
+        return self
+
+
+class ProgressHistoryIn(BaseModel):
+    marche_id: str = Field(min_length=1)
+
+
+class ProgressEntryOut(BaseModel):
+    record_id: int
+    marche_id: str
+    date_releve: date
+    avancement_pct: Decimal
+    reference_document_id: int | None
+    reference_document: dict[str, Any] | None
+    source_information: str
+    author_information: str | None
+    saisi_par: str
+    created_at: datetime
+    verification_status: str
+    verification_label: str
+    corrects_id: int | None
+    remplace_par_id: int | None = None
+    correction_reason: str | None
+    informations_manquantes: list[str]
+
+
+class ProgressRecordOut(ProgressEntryOut):
+    message: str
+
+
+class ProgressEvolutionPointOut(BaseModel):
+    record_id: int
+    date_releve: date
+    avancement_pct: Decimal
+    source_information: str
+    author_information: str | None
+    created_at: datetime
+    verification_status: str
+    verification_label: str
+    calcul_technique_possible: bool = False
+    fiabilite_source: Literal["fictive", "non_verifiee"] | None = None
+    temps_ecoule_pct: Decimal | None = None
+    ecart_avancement_temps_pct_points: Decimal | None = None
+    d07_echeance: date | None = None
+    d07_source: str | None = None
+    hypotheses_d07: list[str] = Field(default_factory=list)
+    ajustements_d07: list[str] = Field(default_factory=list)
+    motif_comparaison_indisponible: str | None = None
+
+
+class ProgressChangeOut(BaseModel):
+    record_precedent_id: int
+    record_suivant_id: int
+    date_precedente: date
+    date_suivante: date
+    variation_pct_points: Decimal
+    jours_sans_nouveau_releve: int
+
+
+class ProgressEvolutionOut(BaseModel):
+    points: list[ProgressEvolutionPointOut]
+    changements: list[ProgressChangeOut]
+    variation_globale_pct_points: Decimal | None
+    convention: str
+    limites: list[str]
+
+
+class ProgressHistoryOut(BaseModel):
+    marche_id: str
+    releves: list[ProgressEntryOut]
+    evolution: ProgressEvolutionOut
+    message: str
+
+
+def _count_contract_units(start: date, end: date, unit: str, calendar) -> int:
+    if end < start:
+        return 0
+    if unit == "jours_calendaires":
+        return (end - start).days + 1
+    count, current = 0, start
+    while current <= end:
+        if calendar.is_working_day(current):
+            count += 1
+        current += timedelta(days=1)
+    return count
+
+
+def _explicitly_fictitious_source(source: str) -> bool:
+    normalized = unicodedata.normalize("NFKD", source)
+    normalized = "".join(char for char in normalized if not unicodedata.combining(char)).casefold()
+    return re.search(
+        r"\b(?:fictif|fictive|fictifs|fictives|synthetique|synthetiques|demo|demonstration|test)\b",
+        normalized,
+    ) is not None
+
+
+def _progress_time_comparison(ctx: CallContext, market, record) -> dict[str, Any]:
+    contract = market.contrat if isinstance(market.contrat, dict) else {}
+    start_raw = contract.get("date_ordre_service_commencement")
+    duration = contract.get("delai_execution")
+    if not start_raw or not isinstance(duration, dict):
+        return {"motif_comparaison_indisponible": "Date de commencement ou délai contractuel D07 absent."}
+    try:
+        start = date.fromisoformat(str(start_raw))
+    except ValueError:
+        return {"motif_comparaison_indisponible": "Date de commencement incohérente : comparaison D07 non calculée."}
+    try:
+        duration_value = Decimal(str(duration.get("valeur")))
+    except (InvalidOperation, TypeError, ValueError):
+        return {"motif_comparaison_indisponible": "Durée contractuelle D07 absente ou incohérente."}
+    unit = duration.get("unite")
+    source = duration.get("source")
+    include_start = duration.get("inclusion_jour_initial")
+    report_non_working = duration.get("report_jour_non_ouvrable")
+    if (not duration_value.is_finite() or duration_value <= 0 or duration_value != duration_value.to_integral_value()
+            or unit not in ("jours_calendaires", "jours_ouvrables") or not isinstance(source, str)
+            or not source.strip() or source.strip().casefold() == A_CONFIRMER.casefold()
+            or not isinstance(include_start, bool)
+            or (unit == "jours_calendaires" and not isinstance(report_non_working, bool))):
+        return {"motif_comparaison_indisponible": "Durée, unité, source ou convention D07 absente/incohérente."}
+    if record.date_releve < start:
+        return {"motif_comparaison_indisponible": "Date du relevé antérieure au déclencheur D07."}
+
+    from tools.deadlines.calendar import Calendar, OutOfCalendar
+    from tools.deadlines.tools import ComputeIn, compute_for_market
+
+    d07 = compute_for_market(ctx, ComputeIn(
+        code="D07", marche_id=market.id, date_calcul=record.date_releve, enregistrer=False,
+    ))
+    if d07.statut != "calcule":
+        details = d07.informations_manquantes + d07.avertissements
+        reason = "; ".join(dict.fromkeys(details)) or f"Le moteur D07 retourne « {d07.statut} »."
+        return {"motif_comparaison_indisponible": f"Comparaison non calculée : {reason}"}
+    if not d07.declencheur or d07.declencheur.get("origine") != "contrat":
+        return {"motif_comparaison_indisponible": "Déclencheur D07 non confirmé par les données contractuelles."}
+
+    calendar = Calendar.load()
+    calendar_affects_deadline = unit == "jours_ouvrables" or (
+        unit == "jours_calendaires" and report_non_working
+    )
+    fictitious_source = _explicitly_fictitious_source(source)
+    blocked_reasons = []
+    if calendar.fictif and calendar_affects_deadline:
+        blocked_reasons.append(
+            "le calendrier marqué FICTIF intervient dans le calcul ou le report de l'échéance D07"
+        )
+    if fictitious_source:
+        blocked_reasons.append(f"la source contractuelle « {source.strip()} » est explicitement fictive")
+
+    suspensions = list(ctx.session.scalars(
+        select(Suspension).where(Suspension.market_id == market.id, Suspension.code_delai == "D07")
+    ))
+    suspensions = [item for item in suspensions if item.date_piece <= record.date_releve and item.type == "suspension"]
+    mode = (d07.parametres.get("mode_suspension") or {}).get("valeur")
+    if suspensions and mode != "report_duree":
+        return {"motif_comparaison_indisponible": "Mode de suspension D07 non confirmé par le moteur de délais."}
+    if any(item.date_debut is None or item.date_fin is None for item in suspensions):
+        return {"motif_comparaison_indisponible": "Dates d'une suspension D07 manquantes."}
+
+    prorogation_days = 0
+    adjustments = []
+    for adjustment in d07.ajustements:
+        kind = adjustment.get("type")
+        days = adjustment.get("effet_jours")
+        if kind not in ("suspension", "prorogation") or not isinstance(days, int) or days < 0:
+            return {"motif_comparaison_indisponible": "Ajustement D07 incomplet ou non reconnu."}
+        if kind == "prorogation":
+            prorogation_days += days
+        adjustments.append(
+            f"{kind.capitalize()} du {adjustment['date_piece']} : {days} unité(s) ajoutée(s)."
+        )
+
+    elapsed_start = start if include_start else start + timedelta(days=1)
+    try:
+        elapsed_units = _count_contract_units(elapsed_start, record.date_releve, unit, calendar)
+        for suspension in suspensions:
+            lower = max(elapsed_start, suspension.date_debut)
+            upper = min(record.date_releve, suspension.date_fin)
+            if lower <= upper:
+                elapsed_units -= _count_contract_units(lower, upper, unit, calendar)
+    except OutOfCalendar as exc:
+        return {"motif_comparaison_indisponible": f"Calendrier D07 incomplet : {exc}"}
+
+    adjusted_duration = int(duration_value) + prorogation_days
+    if adjusted_duration <= 0:
+        return {"motif_comparaison_indisponible": "Durée ajustée D07 non positive."}
+    elapsed_pct = (Decimal(elapsed_units) * 100 / Decimal(adjusted_duration)).quantize(
+        Decimal("0.1"), rounding=ROUND_HALF_UP,
+    )
+    progress_delta = (Decimal(record.avancement_pct) - elapsed_pct).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP,
+    )
+    if blocked_reasons:
+        return {
+            "calcul_technique_possible": True,
+            "fiabilite_source": "fictive" if fictitious_source else "non_verifiee",
+            "motif_comparaison_indisponible": (
+                "Comparaison bloquée malgré un calcul D07 techniquement possible : "
+                + "; ".join(blocked_reasons)
+                + "."
+            ),
+        }
+    return {
+        "calcul_technique_possible": True,
+        "fiabilite_source": "non_verifiee",
+        "temps_ecoule_pct": elapsed_pct,
+        "ecart_avancement_temps_pct_points": progress_delta,
+        "d07_echeance": d07.echeance,
+        "d07_source": str(source),
+        "hypotheses_d07": [
+            f"Déclencheur : ordre de service du {start.isoformat()}.",
+            f"Durée de base : {int(duration_value)} {unit}.",
+            f"Jour du déclencheur {'inclus' if include_start else 'exclu'} du décompte.",
+            *([f"Report d'échéance un jour non ouvrable : {'activé' if report_non_working else 'désactivé'}."]
+              if unit == "jours_calendaires" else []),
+            f"Durée ajustée : {adjusted_duration} {unit}, prorogations connues à cette date incluses.",
+            "La source déclarée n'est pas authentifiée par le système.",
+            *([f"Mode de suspension D07 : {mode}."] if suspensions else []),
+        ],
+        "ajustements_d07": adjustments,
+    }
+
+
+def _progress_calendar_status(market, date_releve: date) -> tuple[list[str], bool]:
+    contract = market.contrat if isinstance(market.contrat, dict) else {}
+    start_raw = contract.get("date_ordre_service_commencement")
+    if start_raw is None:
+        return ["Date de l'ordre de service de commencement absente : cohérence calendaire complète non vérifiable."], False
+    try:
+        start = date.fromisoformat(str(start_raw))
+    except ValueError:
+        return ["Date de l'ordre de service de commencement incohérente : cohérence calendaire non vérifiable."], False
+    if date_releve < start:
+        return ["Date du relevé antérieure à la date connue de l'ordre de service de commencement."], True
+    return [], False
+
+
+def _progress_context(ctx: CallContext, inp: ProgressRecordIn):
+    market = _m(ctx, inp.marche_id)
+    if inp.date_releve > date.today():
+        raise ToolRefused("La date du relevé ne peut pas être dans le futur.")
+
+    missing, before_start = _progress_calendar_status(market, inp.date_releve)
+    if before_start:
+        raise ToolRefused(missing[0])
+    imported = None
+    if inp.reference_document_id is not None:
+        from tools.documents.tools import _imported
+
+        imported = _imported(ctx, inp.reference_document_id)
+        if imported.market_id != market.id:
+            raise ToolRefused("Le justificatif doit être associé au même marché que le relevé.")
+    if inp.corrects_id is not None:
+        previous = ctx.session.get(MarketProgressRecord, inp.corrects_id)
+        if previous is None or previous.market_id != market.id:
+            raise ToolRefused("Le relevé corrigé est introuvable ou appartient à un autre marché.")
+        existing_correction = ctx.session.scalar(
+            select(MarketProgressRecord.id).where(MarketProgressRecord.corrects_id == previous.id).limit(1)
+        )
+        if existing_correction is not None:
+            raise ToolRefused(
+                f"Le relevé #{previous.id} est déjà corrigé par le relevé #{existing_correction}."
+            )
+    return market, imported, missing
+
+
+def _progress_preview(ctx: CallContext, inp: ProgressRecordIn) -> dict:
+    _, imported, missing = _progress_context(ctx, inp)
+    if imported is None:
+        missing.append("Aucun justificatif documentaire n'est associé à ce relevé.")
+    if inp.author_information is None:
+        missing.append("Auteur de l'information non renseigné.")
+    return {
+        **inp.model_dump(mode="json"),
+        "reference_document_nom": imported.nom if imported else None,
+        "saisi_par": ctx.principal.user_id,
+        "verification_status": "declare_non_verifie",
+        "verification_label": "Déclaré / non vérifié",
+        "informations_manquantes": missing,
+        "note": "Un nouveau relevé sera ajouté ; aucune observation existante ne sera modifiée.",
+    }
+
+
+def _progress_entry(ctx: CallContext, record, missing: list[str] | None = None) -> dict:
+    missing = list(missing or [])
+    document = None
+    document_id = record.reference_document_id
+    if document_id is None:
+        missing.append("Aucun justificatif documentaire n'est associé à ce relevé.")
+    else:
+        from tools.documents.tools import _imported
+
+        try:
+            imported = _imported(ctx, document_id)
+        except ToolRefused:
+            document_id = None
+            missing.append("Justificatif associé inaccessible ou introuvable.")
+        else:
+            if imported.market_id != record.market_id:
+                document_id = None
+                missing.append("Justificatif associé à un marché différent.")
+            else:
+                document = {
+                    "fichier_id": imported.id,
+                    "nom": imported.nom,
+                    "type_document": imported.type_document,
+                    "empreinte": imported.empreinte,
+                }
+    if record.author_information is None:
+        missing.append("Auteur de l'information non renseigné.")
+    return {
+        "record_id": record.id,
+        "marche_id": record.market_id,
+        "date_releve": record.date_releve,
+        "avancement_pct": record.avancement_pct,
+        "reference_document_id": document_id,
+        "reference_document": document,
+        "source_information": record.source_information,
+        "author_information": record.author_information,
+        "saisi_par": record.saisi_par,
+        "created_at": record.created_at,
+        "verification_status": record.verification_status,
+        "verification_label": "Déclaré / non vérifié" if record.verification_status == "declare_non_verifie"
+        else "Statut de vérification à confirmer",
+        "corrects_id": record.corrects_id,
+        "correction_reason": record.correction_reason,
+        "informations_manquantes": missing,
+    }
+
+
+def _record_physical_progress(ctx: CallContext, inp: ProgressRecordIn) -> dict:
+    market, imported, missing = _progress_context(ctx, inp)
+    if imported is None:
+        missing.append("Aucun justificatif documentaire n'est associé à ce relevé.")
+    if inp.author_information is None:
+        missing.append("Auteur de l'information non renseigné.")
+    record = MarketProgressRecord(
+        market_id=market.id,
+        date_releve=inp.date_releve,
+        avancement_pct=inp.avancement_pct,
+        reference_document_id=imported.id if imported else None,
+        source_information=inp.source_information,
+        author_information=inp.author_information,
+        saisi_par=ctx.principal.user_id,
+        verification_status="declare_non_verifie",
+        corrects_id=inp.corrects_id,
+        correction_reason=inp.correction_reason,
+    )
+    ctx.session.add(record)
+    ctx.session.flush()
+    return {
+        **_progress_entry(ctx, record, missing),
+        "message": "Relevé ajouté à l'historique comme déclaré / non vérifié.",
+    }
+
+
+def _list_physical_progress(ctx: CallContext, inp: ProgressHistoryIn) -> dict:
+    market = _m(ctx, inp.marche_id)
+    records = ctx.session.scalars(
+        select(MarketProgressRecord)
+        .where(MarketProgressRecord.market_id == market.id)
+        .order_by(MarketProgressRecord.date_releve, MarketProgressRecord.id)
+    ).all()
+    replaced_by = {}
+    for record in records:
+        if record.corrects_id is not None:
+            replaced_by[record.corrects_id] = record.id
+    entries = []
+    for record in records:
+        missing, _ = _progress_calendar_status(market, record.date_releve)
+        entry = _progress_entry(ctx, record, missing)
+        entry["remplace_par_id"] = replaced_by.get(record.id)
+        entries.append(entry)
+
+    active_records = [record for record in records if record.id not in replaced_by]
+    points = []
+    for record in active_records:
+        comparison = _progress_time_comparison(ctx, market, record)
+        points.append({
+            "record_id": record.id,
+            "date_releve": record.date_releve,
+            "avancement_pct": record.avancement_pct,
+            "source_information": record.source_information,
+            "author_information": record.author_information,
+            "created_at": record.created_at,
+            "verification_status": record.verification_status,
+            "verification_label": _progress_entry(ctx, record)["verification_label"],
+            **comparison,
+        })
+
+    changes = []
+    for previous, current in zip(active_records, active_records[1:]):
+        changes.append({
+            "record_precedent_id": previous.id,
+            "record_suivant_id": current.id,
+            "date_precedente": previous.date_releve,
+            "date_suivante": current.date_releve,
+            "variation_pct_points": (Decimal(current.avancement_pct) - Decimal(previous.avancement_pct)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP,
+            ),
+            "jours_sans_nouveau_releve": (current.date_releve - previous.date_releve).days,
+        })
+    global_change = None
+    if len(active_records) >= 2:
+        global_change = (Decimal(active_records[-1].avancement_pct) - Decimal(active_records[0].avancement_pct)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP,
+        )
+    evolution = {
+        "points": points,
+        "changements": changes,
+        "variation_globale_pct_points": global_change,
+        "convention": (
+            "Les relevés explicitement corrigés restent dans la traçabilité mais sont exclus de la série courante. "
+            "Les variations sont calculées entre relevés courants successifs, en points de pourcentage."
+        ),
+        "limites": [
+            "Un intervalle sans relevé intermédiaire est signalé sans seuil ni cadence attendue.",
+            "La comparaison D07 est descriptive ; elle ne qualifie ni retard ni responsabilité et ne calcule aucune pénalité.",
+            "Un relevé déclaré reste non vérifié, même si un justificatif est associé.",
+        ],
+    }
+    message = "Historique chronologique et évolution descriptive ; aucune qualification de retard ni pénalité n'est produite."
+    return {"marche_id": market.id, "releves": entries, "evolution": evolution, "message": message}
 
 
 class EtatIn(BaseModel):
@@ -363,6 +815,19 @@ def _garanties(ctx: CallContext, inp: GarIn) -> RuleOut:
 def register(reg: ToolRegistry) -> None:
     reg.register(ToolSpec("compute_penalties", "Pénalités de retard selon la formule du marché (assiette, taux, plafond), "
                           "détail pas à pas", PenIn, RuleOut, Niveau.N1, EXE, ROLES, _penalites))
+    reg.register(ToolSpec(
+        "record_physical_progress",
+        "Ajouter un relevé d'avancement physique déclaré, daté et traçable (validation humaine N2 requise).",
+        ProgressRecordIn, ProgressRecordOut, Niveau.N2, ("execution",), ROLES_ECRITURE,
+        _record_physical_progress, preview=_progress_preview,
+        validator_roles=("service_marches", "direction_financiere"),
+    ))
+    reg.register(ToolSpec(
+        "list_physical_progress",
+        "Consulter l'historique traçable et l'évolution descriptive des relevés physiques ; comparer au délai D07 "
+        "uniquement si ses données sont calculables, sans qualifier de retard ni produire de pénalité.",
+        ProgressHistoryIn, ProgressHistoryOut, Niveau.N1, ("execution",), ROLES, _list_physical_progress,
+    ))
     reg.register(ToolSpec("track_payments", "Enregistrer une étape d'un décompte (constatation, mandatement, paiement…) "
                           "avec sa pièce : suivi seulement", PayIn, PayOut, Niveau.N2, ECRITURE, ROLES_ECRITURE, _pay,
                           preview=_pay_preview, validator_roles=("service_marches", "direction_financiere")))

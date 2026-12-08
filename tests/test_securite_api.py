@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from apps.api import main
 from core.config import get_settings
-from tests.api_client import MOT_DE_PASSE_DEMO
+from tests.api_client import demo_password
 
 
 @pytest.fixture
@@ -15,7 +15,9 @@ def raw(official_session):
     main.app.dependency_overrides.clear()
 
 
-def login(c, user, mdp=MOT_DE_PASSE_DEMO):
+def login(c, user, mdp=None):
+    if mdp is None:
+        mdp = demo_password()
     return c.post("/api/login", json={"user_id": user, "mot_de_passe": mdp})
 
 
@@ -27,7 +29,10 @@ def test_sans_session_401(raw):
 
 def test_mauvais_mot_de_passe(raw):
     assert login(raw, "agent_marches", "faux").status_code == 401
-    assert login(raw, "inconnu").status_code == 401
+
+
+def test_utilisateur_inconnu_refuse_avec_mot_de_passe_demo(raw):
+    assert login(raw, "inconnu", demo_password()).status_code == 401
 
 
 def test_cookie_httponly_samesite_strict(raw):
